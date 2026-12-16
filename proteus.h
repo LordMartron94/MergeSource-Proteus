@@ -9,6 +9,12 @@ See: DESIGN.md
 #include <nexus.h>
 #include <echo.h>
 
+/*
+This header file is intended for applications using Proteus to load plugins.
+
+For plugins developed for such software, use 'proteus_plugin_api.h' instead.
+*/
+
 /* ---------------------------------------------------------------------------- */
 /* RUNTIME                                                                      */
 /* ---------------------------------------------------------------------------- */
@@ -64,3 +70,21 @@ Errors: NULL runtime asserts.
 Thread-safety: synchronize against runtime destruction.
 */
 extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
+
+/* ---------------------------------------------------------------------------- */
+/* ENGINE                                                                       */
+/* ---------------------------------------------------------------------------- */
+
+#define PROTEUS_ERROR_LIBRARY_IDENTIFIER        NEXUS_PROGRAM_ERROR_LIBRARY_IDENTIFIER_CREATE('P', 'R', 'T', 'S')
+#define PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER NEXUS_PROGRAM_ERROR_FACILITY_IDENTIFIER_CREATE('L', 'I', 'B', 'R')
+
+#define PROTEUS_LIBRARY_ERROR_LIST(X, library, facility)                                                                                             \
+  X(PROTEUS_LIBRARY_UNRECOGNIZED_FORMAT, 0U, 1U, library, facility)                                                                                  \
+  X(PROTEUS_LIBRARY_INVALID_PATH, 0U, 2U, library, facility)
+
+NEXUS_ERROR_FACILITY_DEFINE(NoesisLaurenError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
+
+typedef struct PLibrary PLibrary;
+
+extern NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *path, PLibrary **out_library);
+extern NexusError *proteus_library_destroy(PLibrary *library);
