@@ -5,7 +5,7 @@
 #include "../proteus_plugin_api.h"
 #include "./p_internal.h"
 
-struct PLibrary {
+struct PDynamicLibrary {
   ProteusRuntime *runtime;
 
   NexusPath plugin_path;
@@ -18,8 +18,8 @@ struct PLibrary {
   boolean loaded;
 };
 
-NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *path, PLibrary **out_library) {
-  PLibrary *library;
+NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusPath *path, PDynamicLibrary **out_library) {
+  PDynamicLibrary *library;
 
   NexusError   *internal_error;
   NexusPathInfo path_info;
@@ -48,7 +48,7 @@ NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *pat
     return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_PATH, "path '%s' does not exist or is a symlink", path->buffer);
   }
 
-  library          = (PLibrary *)nexus_memory_allocate(NEXUS_SIZEOF(*library));
+  library          = (PDynamicLibrary *)nexus_memory_allocate(NEXUS_SIZEOF(*library));
   library->runtime = runtime;
 
   internal_error = nexus_filesystem_file_open(path, NFM_READ_BINARY, &library_file);
@@ -91,12 +91,12 @@ NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *pat
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
-NexusError *proteus_library_destroy(PLibrary *library) {
+NexusError *proteus_dynamic_library_destroy(PDynamicLibrary *library) {
   NEXUS_PROGRAM_PRECONDITION(library != NULL, "library must not be NULL");
 
   if (library->loaded == TRUE) {
     echo_warning(library->runtime->log_context, "library '%s' is still loaded, unloading now...", library->plugin_path.buffer);
-    (void)proteus_library_unload(library);
+    (void)proteus_dynamic_library_unload(library);
   }
 
   p_dynamic_library_platform_deinitialize(library->platform_data);
@@ -106,7 +106,7 @@ NexusError *proteus_library_destroy(PLibrary *library) {
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
-NexusError *proteus_library_load(PLibrary *library) {
+NexusError *proteus_dynamic_library_load(PDynamicLibrary *library) {
   NEXUS_PROGRAM_PRECONDITION(library != NULL, "library must not be NULL");
 
   if (library->loaded) {
@@ -117,7 +117,7 @@ NexusError *proteus_library_load(PLibrary *library) {
   return p_dynamic_library_platform_load(library->platform_data);
 }
 
-NexusError *proteus_library_unload(PLibrary *library) {
+NexusError *proteus_dynamic_library_unload(PDynamicLibrary *library) {
   NEXUS_PROGRAM_PRECONDITION(library != NULL, "library must not be NULL");
 
   if (!library->loaded) {

@@ -87,10 +87,18 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
 
 NEXUS_ERROR_FACILITY_DEFINE(NoesisLaurenError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
-typedef struct PLibrary PLibrary;
+typedef struct PDynamicLibrary PDynamicLibrary;
 
-extern NEXUS_NODISCARD NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *path, PLibrary **out_library);
-extern NEXUS_NODISCARD NexusError *proteus_library_destroy(PLibrary *library);
+/*
+The following functions are the core low-level API.
 
-extern NEXUS_NODISCARD NexusError *proteus_library_load(PLibrary *library);
-extern NEXUS_NODISCARD NexusError *proteus_library_unload(PLibrary *library);
+Note that these do NOT guarantee safety or validate Proteus API/ABI compatibility.
+
+These are essentially wrappers around dlopen and dlclose, with some structural validation.
+*/
+
+extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusPath *path, PDynamicLibrary **out_library);
+extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_destroy(PDynamicLibrary *library);
+
+extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_load(PDynamicLibrary *library);
+extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_unload(PDynamicLibrary *library);
