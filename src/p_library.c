@@ -5,9 +5,21 @@
 #include "../proteus_plugin_api.h"
 #include "./p_internal.h"
 
+struct PLibrary {
+  ProteusRuntime *runtime;
+
+  NexusPath plugin_path;
+
+  byte      *mapped_data;
+  uint_large mapped_data_size;
+
+  PLibraryPlatformData *platform_data;
+
+  boolean loaded;
+};
+
 NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *path, PLibrary **out_library) {
   PLibrary *library;
-  uint8     i;
 
   NexusError   *internal_error;
   NexusPathInfo path_info;
@@ -45,7 +57,7 @@ NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *pat
     return NEXUS_PROGRAM_ERRORS_FORWARD(internal_error);
   }
 
-  internal_error = nexus_memory_map(library_file, path_info.size, NMP_EXEC, NMS_PRIVATE, (void **)&library->mapped_data, &library->mapped_data_size);
+  internal_error = nexus_memory_map(library_file, path_info.size, NMP_READ, NMS_PRIVATE, (void **)&library->mapped_data, &library->mapped_data_size);
   if (internal_error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     nexus_filesystem_file_close(library_file); /* TODO: handle internal error. */
 
@@ -61,9 +73,16 @@ NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *pat
     return NEXUS_PROGRAM_ERRORS_FORWARD(internal_error);
   }
 
-  if (!p_path_dynamic_library_is_supported_get(library)) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_UNRECOGNIZED_FORMAT, "path '%s' has an unrecognized format", path->buffer);
+  internal_error =
+      p_dynamic_library_platform_initialize(&library->plugin_path, library->mapped_data, library->mapped_data_size, &library->platform_data);
+  if (internal_error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    nexus_memory_unmap(library->mapped_data, library->mapped_data_size);
+    nexus_memory_deallocate(library);
+
+    return NEXUS_PROGRAM_ERRORS_WRAP(internal_error, GLOBAL_PROTEUS_LIBRARY_UNRECOGNIZED_FORMAT, "path '%s' is invalid", path->buffer);
   }
+
+  library->loaded = FALSE;
 
   nexus_memory_bytes_copy(path, &library->plugin_path, NEXUS_SIZEOF(NexusPath));
   echo_debug(runtime->log_context, "successfully created library for path '%s'", path->buffer);
@@ -75,8 +94,36 @@ NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *pat
 NexusError *proteus_library_destroy(PLibrary *library) {
   NEXUS_PROGRAM_PRECONDITION(library != NULL, "library must not be NULL");
 
+  if (library->loaded == TRUE) {
+    echo_warning(library->runtime->log_context, "library '%s' is still loaded, unloading now...", library->plugin_path.buffer);
+    (void)proteus_library_unload(library);
+  }
+
+  p_dynamic_library_platform_deinitialize(library->platform_data);
   nexus_memory_unmap(library->mapped_data, library->mapped_data_size); /* TODO: handle internal error. */
 
   nexus_memory_deallocate(library);
   return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+NexusError *proteus_library_load(PLibrary *library) {
+  NEXUS_PROGRAM_PRECONDITION(library != NULL, "library must not be NULL");
+
+  if (library->loaded) {
+    echo_warning(library->runtime->log_context, "library '%s' is already loaded, skipping...", library->plugin_path.path_length);
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  return p_dynamic_library_platform_load(library->platform_data);
+}
+
+NexusError *proteus_library_unload(PLibrary *library) {
+  NEXUS_PROGRAM_PRECONDITION(library != NULL, "library must not be NULL");
+
+  if (!library->loaded) {
+    echo_warning(library->runtime->log_context, "library '%s' is already unloaded, skipping...", library->plugin_path.path_length);
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  return p_dynamic_library_platform_unload(library->platform_data);
 }

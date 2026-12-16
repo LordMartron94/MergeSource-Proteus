@@ -80,11 +80,17 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
 
 #define PROTEUS_LIBRARY_ERROR_LIST(X, library, facility)                                                                                             \
   X(PROTEUS_LIBRARY_UNRECOGNIZED_FORMAT, 0U, 1U, library, facility)                                                                                  \
-  X(PROTEUS_LIBRARY_INVALID_PATH, 0U, 2U, library, facility)
+  X(PROTEUS_LIBRARY_INVALID_PATH, 0U, 2U, library, facility)                                                                                         \
+  X(PROTEUS_LIBRARY_INVALID_LIBRARY, 0U, 3U, library, facility)                                                                                      \
+  X(PROTEUS_LIBRARY_LOAD_FAILURE, 0U, 4U, library, facility)                                                                                         \
+  X(PROTEUS_LIBRARY_UNLOAD_FAILURE, 0U, 5U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(NoesisLaurenError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
 typedef struct PLibrary PLibrary;
 
-extern NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *path, PLibrary **out_library);
-extern NexusError *proteus_library_destroy(PLibrary *library);
+extern NEXUS_NODISCARD NexusError *proteus_library_create(ProteusRuntime *runtime, const NexusPath *path, PLibrary **out_library);
+extern NEXUS_NODISCARD NexusError *proteus_library_destroy(PLibrary *library);
+
+extern NEXUS_NODISCARD NexusError *proteus_library_load(PLibrary *library);
+extern NEXUS_NODISCARD NexusError *proteus_library_unload(PLibrary *library);

@@ -3,21 +3,17 @@
 #include <nexus.h>
 #include <echo.h>
 
-#include "../proteus.h"
-
 struct ProteusRuntime {
   EchoRuntime *echo;
   EchoSystem  *log_system;
   EchoContext *log_context;
 };
 
-struct PLibrary {
-  ProteusRuntime *runtime;
+typedef struct PLibraryPlatformData PLibraryPlatformData;
 
-  NexusPath plugin_path;
+extern NexusError *p_dynamic_library_platform_initialize(const NexusPath *library_path, const byte *mapped_data, uint_large mapped_data_size,
+                                                         PLibraryPlatformData **out_platform_data);
+extern void        p_dynamic_library_platform_deinitialize(PLibraryPlatformData *platform_data);
 
-  byte      *mapped_data;
-  uint_large mapped_data_size;
-};
-
-extern boolean p_path_dynamic_library_is_supported_get(const PLibrary *library);
+extern NexusError *p_dynamic_library_platform_load(PLibraryPlatformData *platform_data);
+extern NexusError *p_dynamic_library_platform_unload(PLibraryPlatformData *platform_data);
