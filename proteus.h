@@ -1,0 +1,66 @@
+/*
+Summary: Proteus owns dynamic executable module admission, linkage, lifecycle
+  and replacement.
+Layer: executable module management above Nexus and Echo.
+See: DESIGN.md
+*/
+#pragma once
+
+#include <nexus.h>
+#include <echo.h>
+
+/* ---------------------------------------------------------------------------- */
+/* RUNTIME                                                                      */
+/* ---------------------------------------------------------------------------- */
+
+#ifndef PROTEUS_ECHO_LABEL
+#  define PROTEUS_ECHO_LABEL "Proteus"
+#endif
+
+/*
+Summary: ProteusRuntime owns Proteus's Echo system and logging context.
+Ownership: borrows the caller's Echo runtime; destroy before Echo.
+Thread-safety: synchronize runtime lifecycle and Echo configuration.
+*/
+typedef struct ProteusRuntime ProteusRuntime;
+
+/*
+Summary: proteus_runtime_create creates Proteus's runtime and Echo bindings.
+Params:
+  echo           borrowed; must outlive the returned runtime
+  parent_system  optional borrowed parent registered in echo
+Returns: the owned runtime.
+Ownership: release with proteus_runtime_destroy; echo stays caller-owned.
+Errors: NULL echo asserts. Echo registration or context creation failures
+  panic with their original diagnostics; Nexus allocation panics on exhaustion.
+Thread-safety: exclusive lifecycle access to the borrowed Echo configuration.
+*/
+extern NEXUS_NODISCARD ProteusRuntime *proteus_runtime_create(EchoRuntime *echo, EchoSystem *parent_system);
+
+/*
+Summary: proteus_runtime_destroy releases Proteus's runtime and Echo bindings.
+Params: runtime  consumed; all users of its Echo bindings must be released
+Ownership: consumes runtime and its Echo bindings; echo stays caller-owned.
+Errors: NULL runtime asserts. Echo unregistration failures panic with their
+  original diagnostics.
+Thread-safety: exclusive lifecycle access; no users of its bindings may remain.
+*/
+extern void proteus_runtime_destroy(ProteusRuntime *runtime);
+
+/*
+Summary: proteus_runtime_echo_system_get retrieves Proteus's Echo system.
+Returns: the borrowed system, valid until runtime destruction begins.
+Ownership: caller must not unregister the returned system.
+Errors: NULL runtime asserts.
+Thread-safety: synchronize against runtime destruction.
+*/
+extern EchoSystem *proteus_runtime_echo_system_get(ProteusRuntime *runtime);
+
+/*
+Summary: proteus_runtime_echo_context_get retrieves Proteus's Echo context.
+Returns: the borrowed context, valid until runtime destruction begins.
+Ownership: caller must not destroy the returned context.
+Errors: NULL runtime asserts.
+Thread-safety: synchronize against runtime destruction.
+*/
+extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
