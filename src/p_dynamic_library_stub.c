@@ -20,4 +20,13 @@ NexusError *p_dynamic_library_platform_unload(PDynamicLibraryPlatformData *platf
   NEXUS_PLATFORM_UNSUPPORTED_RAISE("p_dynamic_library_platform_unload");
 }
 
+NexusError *p_dynamic_library_platform_symbol_get(PDynamicLibraryPlatformData *platform_data, const char *symbol, void **out_data) {
+  NEXUS_PLATFORM_UNSUPPORTED_RAISE("p_dynamic_library_platform_symbol_get");
+}
+
+NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformData *platform_data, const char *symbol, const void **out_data,
+                                                      uint_large *out_size) {
+  NEXUS_PLATFORM_UNSUPPORTED_RAISE("p_dynamic_library_platform_symbol_inspect");
+}
+
 #endif

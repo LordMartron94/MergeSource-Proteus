@@ -1,3 +1,5 @@
+#include <stdint.h>
+
 #include <nexus.h>
 #include <echo.h>
 
@@ -257,6 +259,33 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
     goto failure;
   }
 
+  /* --- INTEGRITY VALIDATION --- */
+
+  {
+    byte plugin_hash[NEXUS_HASH_SHA256_SIZE];
+
+    const void *library_data;
+    uint64      library_size;
+
+    p_dynamic_library_mapped_data_get(plugin->library, &library_data, &library_size);
+
+    error = p_plugin_loader_plugin_integrity_hash_get(library_data, library_size, metadata_data, metadata_size, plugin_hash, NULL);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      error = NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "issue getting integrity hash of plugin '%s'",
+                                        plugin->metadata.plugin_identifier);
+
+      goto failure;
+    }
+
+    if (!nexus_hash_equal_constant_time(plugin->metadata.sha256_hash_integrity, plugin_hash, NEXUS_HASH_SHA256_SIZE)) {
+      error =
+          NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' integrity hash mismatch", plugin->metadata.plugin_identifier);
+
+      goto failure;
+    }
+  }
+
   /* --- ABI VALIDATION --- */
 
   if (plugin->metadata.proteus_abi_version != PROTEUS_ABI_VERSION) {
@@ -266,7 +295,7 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
     goto failure;
   }
 
-  /* --- STRICT METADATA VALIDATION --- */
+  /* --- METADATA VALIDATION --- */
 
   if (strict && metadata_size != NEXUS_SIZEOF(ProteusPluginMetadata)) {
     error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' has unexpected metadata size",
@@ -429,4 +458,100 @@ ProteusPluginMetadata proteus_plugin_loader_plugin_metadata_get(PPluginLoader *l
   NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
 
   return plugin->metadata;
+}
+
+NexusError *p_plugin_loader_plugin_integrity_hash_get(const void *library_data, uint64 library_size, const void *metadata_data,
+                                                      uint_large metadata_size, byte out_digest[NEXUS_HASH_SHA256_SIZE], uint64 *out_hash_offset) {
+  static const byte zero_hash[NEXUS_HASH_SHA256_SIZE] = {0};
+
+  NexusError       *error;
+  NexusHashContext *context;
+
+  uintptr_t library_address;
+  uintptr_t metadata_address;
+
+  uint64 metadata_offset;
+  uint64 field_offset;
+  uint64 hash_offset;
+  uint64 suffix_offset;
+
+  NEXUS_PROGRAM_PRECONDITION(library_data != NULL, "library_data must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(metadata_data != NULL, "metadata_data must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(out_digest != NULL, "out_digest must not be NULL");
+
+  /* --- METADATA LOCATION --- */
+
+  library_address  = (uintptr_t)library_data;
+  metadata_address = (uintptr_t)metadata_data;
+
+  if (metadata_address < library_address) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY, "Plugin metadata precedes library mapping.");
+  }
+
+  metadata_offset = (uint64)(metadata_address - library_address);
+
+  field_offset = NEXUS_OFFSETOF(ProteusPluginMetadata, sha256_hash_integrity);
+
+  /* --- BOUNDS VALIDATION --- */
+
+  if (metadata_offset > library_size || (uint64)metadata_size > library_size - metadata_offset || field_offset > metadata_size ||
+      NEXUS_HASH_SHA256_SIZE > metadata_size - field_offset) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY, "Plugin integrity hash field exceeds valid metadata bounds.");
+  }
+
+  hash_offset   = metadata_offset + field_offset;
+  suffix_offset = hash_offset + NEXUS_HASH_SHA256_SIZE;
+
+  /* --- HASH INITIALIZATION --- */
+
+  error = nexus_hash_context_create(NHA_SHA256, &context);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERRORS_FORWARD(error);
+  }
+
+  /* --- BINARY PREFIX --- */
+
+  error = nexus_hash_context_update(context, library_data, (uint_large)hash_offset);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto cleanup;
+  }
+
+  /* --- ZEROED INTEGRITY FIELD --- */
+
+  error = nexus_hash_context_update(context, zero_hash, NEXUS_HASH_SHA256_SIZE);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto cleanup;
+  }
+
+  /* --- BINARY SUFFIX --- */
+
+  error = nexus_hash_context_update(context, (const byte *)library_data + suffix_offset, (uint_large)(library_size - suffix_offset));
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto cleanup;
+  }
+
+  /* --- HASH FINALIZATION --- */
+
+  error = nexus_hash_context_finalize(context, out_digest, NEXUS_HASH_SHA256_SIZE);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto cleanup;
+  }
+
+  if (out_hash_offset != NULL) {
+    *out_hash_offset = hash_offset;
+  }
+
+cleanup:
+  nexus_hash_context_destroy(context);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERRORS_FORWARD(error);
+  }
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
 }

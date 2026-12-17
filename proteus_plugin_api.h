@@ -31,6 +31,8 @@ typedef struct ProteusPluginMetadata {
 
   char plugin_name[PROTEUS_PLUGIN_NAME_LENGTH_MAX + 1U];
   char plugin_identifier[PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U];
+
+  byte sha256_hash_integrity[NEXUS_HASH_SHA256_SIZE];
 } ProteusPluginMetadata;
 
 /* ---------------------------------------------------------------------------- */
@@ -71,7 +73,7 @@ typedef struct ProteusPluginDescriptor {
   typedef char ProteusPluginNameLengthCheck[(NEXUS_SIZEOF("" name) <= PROTEUS_PLUGIN_NAME_LENGTH_MAX + 1U) ? 1 : -1];                                \
   typedef char ProteusPluginIdentifierLengthCheck[(NEXUS_SIZEOF("" identifier) <= PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U) ? 1 : -1];              \
   PROTEUS_PLUGIN_EXPORT const ProteusPluginMetadata proteus_plugin_metadata = {                                                                      \
-      PROTEUS_METADATA_VERSION, (uint32)NEXUS_SIZEOF(ProteusPluginMetadata), PROTEUS_ABI_VERSION, (version), name, identifier}
+      PROTEUS_METADATA_VERSION, (uint32)NEXUS_SIZEOF(ProteusPluginMetadata), PROTEUS_ABI_VERSION, (version), name, identifier, {0}}
 
 #define PROTEUS_PLUGIN_DESCRIPTOR_DEFINE(initialize_fn, deinitialize_fn)                                                                             \
   PROTEUS_PLUGIN_EXPORT const ProteusPluginDescriptor proteus_plugin_descriptor = {(initialize_fn), (deinitialize_fn)}
