@@ -120,8 +120,15 @@ The below API is significantly safer to use and internally uses the low-level wr
 typedef struct PPluginLoader PPluginLoader;
 
 typedef struct PPluginLoaderConfiguration {
-  boolean strict_mode;   /* in strict_mode, in addition to the ABI version check, also validates the size. */
-  boolean pedantic_mode; /* in pedantic_mode does every possible check */
+  struct {
+    boolean strict_mode;   /* in strict_mode, in addition to the ABI version check, also validates the size. */
+    boolean pedantic_mode; /* in pedantic_mode does every possible check */
+  } structural_validation;
+
+  struct {
+    boolean
+        require_integrity_hash; /* If required it needs an integrity hash supplied for the plugin, otherwise it only checks if the supplied hash is non-0. */
+  } security_policy;
 } PPluginLoaderConfiguration;
 
 typedef struct PPlugin PPlugin;

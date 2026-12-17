@@ -72,11 +72,17 @@ typedef struct ProteusPluginDescriptor {
 #define PROTEUS_PLUGIN_METADATA_DEFINE(name, identifier, version)                                                                                    \
   typedef char ProteusPluginNameLengthCheck[(NEXUS_SIZEOF("" name) <= PROTEUS_PLUGIN_NAME_LENGTH_MAX + 1U) ? 1 : -1];                                \
   typedef char ProteusPluginIdentifierLengthCheck[(NEXUS_SIZEOF("" identifier) <= PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U) ? 1 : -1];              \
-  PROTEUS_PLUGIN_EXPORT const ProteusPluginMetadata proteus_plugin_metadata = {                                                                      \
-      PROTEUS_METADATA_VERSION, (uint32)NEXUS_SIZEOF(ProteusPluginMetadata), PROTEUS_ABI_VERSION, (version), name, identifier, {0}}
+  PROTEUS_PLUGIN_EXPORT const ProteusPluginMetadata proteus_plugin_metadata = {PROTEUS_METADATA_VERSION, /* NOLINT(misc-use-internal-linkage) */     \
+                                                                               (uint32)NEXUS_SIZEOF(ProteusPluginMetadata),                          \
+                                                                               PROTEUS_ABI_VERSION,                                                  \
+                                                                               (version),                                                            \
+                                                                               name,                                                                 \
+                                                                               identifier,                                                           \
+                                                                               {0}}
 
 #define PROTEUS_PLUGIN_DESCRIPTOR_DEFINE(initialize_fn, deinitialize_fn)                                                                             \
-  PROTEUS_PLUGIN_EXPORT const ProteusPluginDescriptor proteus_plugin_descriptor = {(initialize_fn), (deinitialize_fn)}
+  PROTEUS_PLUGIN_EXPORT const ProteusPluginDescriptor proteus_plugin_descriptor = {(initialize_fn), /* NOLINT(misc-use-internal-linkage) */          \
+                                                                                   (deinitialize_fn)}
 
 #define PROTEUS_PLUGIN_DEFINE(name, identifier, version, initialize_fn, deinitialize_fn)                                                             \
   PROTEUS_PLUGIN_METADATA_DEFINE(name, identifier, version);                                                                                         \

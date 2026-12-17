@@ -37,8 +37,9 @@ int main(int argc, char **argv) {
 
   runtime = proteus_runtime_create(echo, NULL);
 
-  config.strict_mode   = TRUE;
-  config.pedantic_mode = TRUE;
+  config.structural_validation.strict_mode      = TRUE;
+  config.structural_validation.pedantic_mode    = TRUE;
+  config.security_policy.require_integrity_hash = TRUE;
 
   loader = proteus_plugin_loader_create(runtime, config);
 

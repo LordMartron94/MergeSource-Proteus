@@ -149,8 +149,8 @@ PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoad
   loader->plugin_count    = 0;
   loader->pending_cleanup = NULL;
 
-  echo_info(runtime->log_context, "Loader initialized with {strict=%s,pedantic=%s}", config.strict_mode ? "TRUE" : "FALSE",
-            config.pedantic_mode ? "TRUE" : "FALSE");
+  echo_info(runtime->log_context, "Loader initialized with {strict=%s,pedantic=%s}", config.structural_validation.strict_mode ? "TRUE" : "FALSE",
+            config.structural_validation.pedantic_mode ? "TRUE" : "FALSE");
 
   return loader;
 }
@@ -202,7 +202,7 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
 
   *out_plugin = NULL;
 
-  strict = loader->config.strict_mode || loader->config.pedantic_mode;
+  strict = loader->config.structural_validation.strict_mode || loader->config.structural_validation.pedantic_mode;
 
   /* --- LIBRARY CREATION --- */
 
@@ -262,27 +262,42 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   /* --- INTEGRITY VALIDATION --- */
 
   {
-    byte plugin_hash[NEXUS_HASH_SHA256_SIZE];
+    static const byte zero_hash[NEXUS_HASH_SHA256_SIZE] = {0};
 
-    const void *library_data;
-    uint64      library_size;
+    boolean hash_present;
 
-    p_dynamic_library_mapped_data_get(plugin->library, &library_data, &library_size);
+    hash_present = !nexus_hash_equal_constant_time(plugin->metadata.sha256_hash_integrity, zero_hash, NEXUS_HASH_SHA256_SIZE);
 
-    error = p_plugin_loader_plugin_integrity_hash_get(library_data, library_size, metadata_data, metadata_size, plugin_hash, NULL);
-
-    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-      error = NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "issue getting integrity hash of plugin '%s'",
-                                        plugin->metadata.plugin_identifier);
+    if (loader->config.security_policy.require_integrity_hash && !hash_present) {
+      error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' is missing a required integrity hash",
+                                          plugin->metadata.plugin_identifier);
 
       goto failure;
     }
 
-    if (!nexus_hash_equal_constant_time(plugin->metadata.sha256_hash_integrity, plugin_hash, NEXUS_HASH_SHA256_SIZE)) {
-      error =
-          NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' integrity hash mismatch", plugin->metadata.plugin_identifier);
+    if (hash_present) {
+      byte plugin_hash[NEXUS_HASH_SHA256_SIZE];
 
-      goto failure;
+      const void *library_data;
+      uint64      library_size;
+
+      p_dynamic_library_mapped_data_get(plugin->library, &library_data, &library_size);
+
+      error = p_plugin_loader_plugin_integrity_hash_get(library_data, library_size, metadata_data, metadata_size, plugin_hash, NULL);
+
+      if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+        error = NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "issue getting integrity hash of plugin '%s'",
+                                          plugin->metadata.plugin_identifier);
+
+        goto failure;
+      }
+
+      if (!nexus_hash_equal_constant_time(plugin->metadata.sha256_hash_integrity, plugin_hash, NEXUS_HASH_SHA256_SIZE)) {
+        error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' integrity hash mismatch",
+                                            plugin->metadata.plugin_identifier);
+
+        goto failure;
+      }
     }
   }
 
