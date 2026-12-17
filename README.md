@@ -31,3 +31,5 @@ caller-owned `EchoRuntime`, then destroy Proteus before destroying Echo.
 - Trusted Identities (TODO: delegate to new library)
 - Source verification
 	- The hash mechanism does not ultimately prevent malicious code from executing if the plugin-author wrote it, however, it does prevent malicious code being injected in the binary without altering the hash.
+
+TODO: Fix TOCTOU vulnerablity

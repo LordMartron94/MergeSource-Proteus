@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <stdint.h>
 
 #include <nexus.h>
@@ -11,6 +12,7 @@ struct PPluginLoader {
   ProteusRuntime *runtime;
 
   PPluginLoaderConfiguration config;
+  NexusDataHashMap          *trusted_plugin_hashes; /* Owns one NexusDataList of digests per key. */
 
   uint_large plugin_count;
 
@@ -138,19 +140,225 @@ static void p_plugin_loader_rollback(PPluginLoader *loader, PPlugin *plugin) {
 /* LOADER                                                                       */
 /* ---------------------------------------------------------------------------- */
 
+typedef byte PPluginTrustedHashKey[PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U + NEXUS_SIZEOF(NexusSemanticVersion)];
+
+static void p_plugin_trusted_hash_key_create(const char *plugin_identifier, NexusSemanticVersion plugin_version, PPluginTrustedHashKey out_key) {
+  uint_large identifier_length;
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(plugin_identifier != NULL, "plugin_identifier must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(out_key != NULL, "out_key must not be NULL");
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(p_plugin_string_validate(plugin_identifier, PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U),
+                                    "Invalid plugin identifier.");
+
+  identifier_length = nexus_strings_string_length_get(plugin_identifier);
+
+  nexus_memory_bytes_clear(out_key, NEXUS_SIZEOF(PPluginTrustedHashKey));
+
+  nexus_memory_bytes_copy(plugin_identifier, out_key, identifier_length);
+  nexus_memory_bytes_copy(&plugin_version, out_key + PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U, NEXUS_SIZEOF(plugin_version));
+}
+
+/* The hashmap stores pointer bytes, not the lists themselves. Use the actual
+   pointer width, including when Nexus simulates another architecture. */
+static NexusDataList *p_plugin_trusted_hashes_get(const PPluginLoader *loader, const PPluginTrustedHashKey key) {
+  NexusDataList *hashes;
+
+  if (!nexus_data_hashmap_get_copy(loader->trusted_plugin_hashes, key, (void *)&hashes)) {
+    return NULL;
+  }
+
+  return hashes;
+}
+
+static boolean p_plugin_trusted_hash_index_get(const NexusDataList *hashes, const byte digest[NEXUS_HASH_SHA256_SIZE], uint_large *out_index) {
+  uint_large i;
+  uint_large count;
+
+  if (hashes == NULL) {
+    return FALSE;
+  }
+
+  count = nexus_data_list_length_get(hashes);
+
+  for (i = 0; i < count; i++) {
+    if (nexus_hash_equal_constant_time(nexus_data_list_at_const(hashes, i), digest, NEXUS_HASH_SHA256_SIZE)) {
+      if (out_index != NULL) {
+        *out_index = i;
+      }
+
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+static uint_large p_plugin_trusted_hashes_remove_key(PPluginLoader *loader, const PPluginTrustedHashKey key) {
+  NexusDataList *hashes;
+  uint_large     count;
+
+  if (!nexus_data_hashmap_remove(loader->trusted_plugin_hashes, key, (void *)&hashes)) {
+    return 0;
+  }
+
+  count = nexus_data_list_length_get(hashes);
+  nexus_data_list_destroy(hashes);
+
+  return count;
+}
+
+static void p_plugin_trusted_hashes_clear_internal(PPluginLoader *loader) {
+  NexusDataHashMapEnumerator enumerator;
+  NexusDataList             *hashes;
+  void                      *value;
+
+  nexus_data_hashmap_enumerator_initialize(loader->trusted_plugin_hashes, &enumerator);
+
+  while (nexus_data_hashmap_enumerator_next(&enumerator, NULL, &value)) {
+    nexus_memory_bytes_copy(value, (void *)&hashes, NEXUS_SIZEOF(hashes)); /* NOLINT(bugprone-sizeof-expression) */
+    nexus_data_list_destroy(hashes);
+  }
+
+  /* Structural mutation must occur only after enumeration completes. */
+  nexus_data_hashmap_clear(loader->trusted_plugin_hashes);
+}
+
+static void p_plugin_trusted_hash_revocation_log(PPluginLoader *loader, const char *plugin_identifier, const char *version_string) {
+  if (!loader->config.security_policy.require_trusted_hash) {
+    echo_warning(loader->runtime->log_context, "plugin '%s@%s' no longer has trusted hashes; trusted hash verification is optional",
+                 plugin_identifier, version_string);
+  }
+}
+
+static NexusError *p_plugin_loader_plugin_hashes_validate(PPluginLoader *loader, PPlugin *plugin, const void *metadata_data,
+                                                          uint_large metadata_size) {
+  static const byte zero_hash[NEXUS_HASH_SHA256_SIZE] = {0};
+
+  NexusError *error;
+
+  PPluginTrustedHashKey key;
+  const NexusDataList  *trusted_hashes;
+  uint_large            trusted_hash_count;
+
+  boolean integrity_hash_present;
+  byte    computed_hash[NEXUS_HASH_SHA256_SIZE];
+
+  const void *library_data;
+  uint64      library_size;
+
+  char version_string[64];
+  char hash_string[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_HASH_SHA256_SIZE)];
+
+  /* --- HASH PRESENCE --- */
+
+  integrity_hash_present = !nexus_hash_equal_constant_time(plugin->metadata.sha256_hash_integrity, zero_hash, NEXUS_HASH_SHA256_SIZE);
+
+  p_plugin_trusted_hash_key_create(plugin->metadata.plugin_identifier, plugin->metadata.plugin_version, key);
+
+  trusted_hashes     = p_plugin_trusted_hashes_get(loader, key);
+  trusted_hash_count = trusted_hashes != NULL ? nexus_data_list_length_get(trusted_hashes) : 0;
+
+  nexus_version_format(plugin->metadata.plugin_version, version_string, NEXUS_SIZEOF(version_string));
+
+  echo_debug(loader->runtime->log_context, "validating hashes of plugin '%s@%s' {integrity_present=%s,trusted_count=%llu}",
+             plugin->metadata.plugin_identifier, version_string, integrity_hash_present ? "TRUE" : "FALSE", (unsigned long long)trusted_hash_count);
+
+  /* --- INTEGRITY POLICY VALIDATION --- */
+
+  if (loader->config.security_policy.require_integrity_hash && !integrity_hash_present) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' is missing a required integrity hash",
+                                       plugin->metadata.plugin_identifier);
+  }
+
+  /* --- TRUST POLICY VALIDATION --- */
+
+  if (loader->config.security_policy.require_trusted_hash && trusted_hash_count == 0) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s@%s' has no associated trusted hash",
+                                       plugin->metadata.plugin_identifier, version_string);
+  }
+
+  /* --- OPTIONAL VERIFICATION --- */
+
+  if (!integrity_hash_present && trusted_hash_count == 0) {
+    echo_debug(loader->runtime->log_context, "plugin '%s@%s' has no applicable hashes; skipping optional hash verification",
+               plugin->metadata.plugin_identifier, version_string);
+
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  /* --- HASH CALCULATION --- */
+
+  p_dynamic_library_mapped_data_get(plugin->library, &library_data, &library_size);
+
+  error = p_plugin_loader_plugin_integrity_hash_get(library_data, library_size, metadata_data, metadata_size, computed_hash, NULL);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "issue getting integrity hash of plugin '%s'",
+                                     plugin->metadata.plugin_identifier);
+  }
+
+  nexus_hash_digest_format(computed_hash, NEXUS_HASH_SHA256_SIZE, hash_string, NEXUS_SIZEOF(hash_string));
+
+  echo_debug(loader->runtime->log_context, "computed SHA-256 of plugin '%s@%s': %s", plugin->metadata.plugin_identifier, version_string, hash_string);
+
+  /* --- INTEGRITY HASH VERIFICATION --- */
+
+  if (integrity_hash_present) {
+    if (!nexus_hash_equal_constant_time(computed_hash, plugin->metadata.sha256_hash_integrity, NEXUS_HASH_SHA256_SIZE)) {
+      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' integrity hash mismatch",
+                                         plugin->metadata.plugin_identifier);
+    }
+
+    echo_debug(loader->runtime->log_context, "plugin '%s@%s' passed embedded integrity hash verification", plugin->metadata.plugin_identifier,
+               version_string);
+  }
+
+  /* --- TRUSTED HASH VERIFICATION --- */
+
+  if (trusted_hash_count != 0) {
+    if (!p_plugin_trusted_hash_index_get(trusted_hashes, computed_hash, NULL)) {
+      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE,
+                                         "plugin '%s@%s' does not match any externally trusted hash (own_hash='%s')",
+                                         plugin->metadata.plugin_identifier, version_string, hash_string);
+    }
+
+    echo_info(loader->runtime->log_context, "plugin '%s@%s' matched a trusted SHA-256 digest: %s", plugin->metadata.plugin_identifier, version_string,
+              hash_string);
+  } else {
+    echo_debug(loader->runtime->log_context, "plugin '%s@%s' has no registered trusted hashes; skipping optional trusted hash verification",
+               plugin->metadata.plugin_identifier, version_string);
+  }
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
 PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoaderConfiguration config) {
-  PPluginLoader *loader;
+  PPluginLoader         *loader;
+  NexusDataHashMapConfig hashmap_cfg;
+  NexusError            *error;
 
   NEXUS_PROGRAM_PRECONDITION(runtime != NULL, "runtime must not be NULL");
 
-  loader                  = (PPluginLoader *)nexus_memory_allocate(NEXUS_SIZEOF(*loader));
-  loader->runtime         = runtime;
-  loader->config          = config;
-  loader->plugin_count    = 0;
-  loader->pending_cleanup = NULL;
+  loader                        = (PPluginLoader *)nexus_memory_allocate(NEXUS_SIZEOF(*loader));
+  loader->runtime               = runtime;
+  loader->config                = config;
+  loader->plugin_count          = 0;
+  loader->pending_cleanup       = NULL;
+  loader->trusted_plugin_hashes = NULL;
 
-  echo_info(runtime->log_context, "Loader initialized with {strict=%s,pedantic=%s}", config.structural_validation.strict_mode ? "TRUE" : "FALSE",
-            config.structural_validation.pedantic_mode ? "TRUE" : "FALSE");
+  nexus_data_hashmap_config_initialize(&hashmap_cfg, NEXUS_SIZEOF(PPluginTrustedHashKey), NEXUS_SIZEOF(NexusDataList *));
+
+  error = nexus_data_hashmap_create(&hashmap_cfg, &loader->trusted_plugin_hashes);
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    nexus_memory_deallocate(loader);
+
+    NEXUS_PROGRAM_PANIC_ERROR(error);
+  }
+
+  echo_info(runtime->log_context, "Loader initialized with {strict=%s,pedantic=%s,require_integrity_hash=%s,require_trusted_hash=%s}",
+            config.structural_validation.strict_mode ? "TRUE" : "FALSE", config.structural_validation.pedantic_mode ? "TRUE" : "FALSE",
+            config.security_policy.require_integrity_hash ? "TRUE" : "FALSE", config.security_policy.require_trusted_hash ? "TRUE" : "FALSE");
 
   return loader;
 }
@@ -173,7 +381,187 @@ void proteus_plugin_loader_destroy(PPluginLoader *loader) {
     nexus_memory_deallocate(plugin);
   }
 
+  p_plugin_trusted_hashes_clear_internal(loader);
+  nexus_data_hashmap_destroy(loader->trusted_plugin_hashes);
+
+  echo_debug(loader->runtime->log_context, "destroyed plugin loader");
+
   nexus_memory_deallocate(loader);
+}
+
+void proteus_plugin_loader_trusted_hash_add(PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
+                                            const char *plugin_identifier, NexusSemanticVersion plugin_version) {
+  PPluginTrustedHashKey key;
+  NexusDataList        *hashes;
+  char                  version_string[64];
+  char                  hash_string[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_HASH_SHA256_SIZE)];
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
+
+  p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
+  hashes = p_plugin_trusted_hashes_get(loader, key);
+
+  nexus_version_format(plugin_version, version_string, NEXUS_SIZEOF(version_string));
+  nexus_hash_digest_format(trusted_sha256_hash, NEXUS_HASH_SHA256_SIZE, hash_string, NEXUS_SIZEOF(hash_string));
+
+  if (p_plugin_trusted_hash_index_get(hashes, trusted_sha256_hash, NULL)) {
+    echo_debug(loader->runtime->log_context, "trusted SHA-256 digest already registered for plugin '%s@%s': %s", plugin_identifier, version_string,
+               hash_string);
+
+    return;
+  }
+
+  if (hashes == NULL) {
+    hashes = nexus_data_list_create(NEXUS_HASH_SHA256_SIZE, 4U);
+    (void)nexus_data_list_append(hashes, trusted_sha256_hash);
+    nexus_data_hashmap_put(loader->trusted_plugin_hashes, key, (const void *)&hashes);
+  } else {
+    (void)nexus_data_list_append(hashes, trusted_sha256_hash);
+  }
+
+  echo_info(loader->runtime->log_context, "registered trusted SHA-256 digest for plugin '%s@%s': %s (count=%llu)", plugin_identifier, version_string,
+            hash_string, (unsigned long long)nexus_data_list_length_get(hashes));
+}
+
+NexusError *proteus_plugin_loader_trusted_hash_add_from_string(PPluginLoader *loader, const char *trusted_sha256_hash, const char *plugin_identifier,
+                                                               NexusSemanticVersion plugin_version) {
+  byte digest[NEXUS_HASH_SHA256_SIZE];
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(plugin_identifier != NULL, "plugin_identifier must not be NULL");
+
+  if (!nexus_hash_digest_parse(trusted_sha256_hash, digest, NEXUS_HASH_SHA256_SIZE)) {
+    echo_warning(loader->runtime->log_context, "invalid trusted SHA-256 digest supplied for plugin '%s'", plugin_identifier);
+
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_TRUSTED_HASH,
+                                       "trusted SHA-256 digest must contain exactly 64 hexadecimal characters");
+  }
+
+  proteus_plugin_loader_trusted_hash_add(loader, digest, plugin_identifier, plugin_version);
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+boolean proteus_plugin_loader_trusted_hash_remove(PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
+                                                  const char *plugin_identifier, NexusSemanticVersion plugin_version) {
+  PPluginTrustedHashKey key;
+  NexusDataList        *hashes;
+  uint_large            index;
+  uint_large            remaining;
+  boolean               removed;
+  char                  version_string[64];
+  char                  hash_string[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_HASH_SHA256_SIZE)];
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
+
+  p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
+  hashes = p_plugin_trusted_hashes_get(loader, key);
+
+  nexus_version_format(plugin_version, version_string, NEXUS_SIZEOF(version_string));
+  nexus_hash_digest_format(trusted_sha256_hash, NEXUS_HASH_SHA256_SIZE, hash_string, NEXUS_SIZEOF(hash_string));
+
+  if (!p_plugin_trusted_hash_index_get(hashes, trusted_sha256_hash, &index)) {
+    echo_debug(loader->runtime->log_context, "trusted SHA-256 digest not registered for plugin '%s@%s': %s", plugin_identifier, version_string,
+               hash_string);
+
+    return FALSE;
+  }
+
+  nexus_data_list_remove(hashes, index, NULL);
+  remaining = nexus_data_list_length_get(hashes);
+
+  if (remaining == 0) {
+    removed = nexus_data_hashmap_remove(loader->trusted_plugin_hashes, key, NULL);
+    NEXUS_PROGRAM_PRECONDITION_ALWAYS(removed, "Trusted hash registry is inconsistent.");
+
+    nexus_data_list_destroy(hashes);
+  }
+
+  echo_info(loader->runtime->log_context, "revoked trusted SHA-256 digest for plugin '%s@%s': %s (remaining=%llu)", plugin_identifier, version_string,
+            hash_string, (unsigned long long)remaining);
+
+  if (remaining == 0) {
+    p_plugin_trusted_hash_revocation_log(loader, plugin_identifier, version_string);
+  }
+
+  return TRUE;
+}
+
+boolean proteus_plugin_loader_trusted_hash_exists(const PPluginLoader *loader, const char *plugin_identifier, NexusSemanticVersion plugin_version) {
+  return proteus_plugin_loader_trusted_hash_count_get(loader, plugin_identifier, plugin_version) != 0;
+}
+
+boolean proteus_plugin_loader_trusted_hash_contains(const PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
+                                                    const char *plugin_identifier, NexusSemanticVersion plugin_version) {
+  PPluginTrustedHashKey key;
+  const NexusDataList  *hashes;
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
+
+  p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
+  hashes = p_plugin_trusted_hashes_get(loader, key);
+
+  return p_plugin_trusted_hash_index_get(hashes, trusted_sha256_hash, NULL);
+}
+
+uint_large proteus_plugin_loader_trusted_hash_count_get(const PPluginLoader *loader, const char *plugin_identifier,
+                                                        NexusSemanticVersion plugin_version) {
+  PPluginTrustedHashKey key;
+  const NexusDataList  *hashes;
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+
+  p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
+  hashes = p_plugin_trusted_hashes_get(loader, key);
+
+  return hashes != NULL ? nexus_data_list_length_get(hashes) : 0;
+}
+
+uint_large proteus_plugin_loader_trusted_hashes_remove(PPluginLoader *loader, const char *plugin_identifier, NexusSemanticVersion plugin_version) {
+  PPluginTrustedHashKey key;
+  uint_large            count;
+  char                  version_string[64];
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+
+  p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
+  count = p_plugin_trusted_hashes_remove_key(loader, key);
+
+  nexus_version_format(plugin_version, version_string, NEXUS_SIZEOF(version_string));
+
+  if (count != 0) {
+    echo_info(loader->runtime->log_context, "revoked all %llu trusted hashes for plugin '%s@%s'", (unsigned long long)count, plugin_identifier,
+              version_string);
+
+    p_plugin_trusted_hash_revocation_log(loader, plugin_identifier, version_string);
+  } else {
+    echo_debug(loader->runtime->log_context, "no trusted hashes registered for plugin '%s@%s'", plugin_identifier, version_string);
+  }
+
+  return count;
+}
+
+void proteus_plugin_loader_trusted_hashes_clear(PPluginLoader *loader) {
+  uint_large group_count;
+
+  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+
+  group_count = nexus_data_hashmap_length_get(loader->trusted_plugin_hashes);
+  p_plugin_trusted_hashes_clear_internal(loader);
+
+  if (group_count != 0) {
+    echo_info(loader->runtime->log_context, "cleared trusted hash registry (%llu identifier/version combinations)", (unsigned long long)group_count);
+
+    if (!loader->config.security_policy.require_trusted_hash) {
+      echo_warning(loader->runtime->log_context, "trusted hash registry is empty and trusted hash verification is optional");
+    }
+  } else {
+    echo_debug(loader->runtime->log_context, "trusted hash registry is already empty");
+  }
 }
 
 /* ---------------------------------------------------------------------------- */
@@ -206,8 +594,13 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
 
   /* --- LIBRARY CREATION --- */
 
+  echo_debug(loader->runtime->log_context, "loading plugin from path '%s'", path->buffer);
+
   error = proteus_dynamic_library_create(loader->runtime, path, &library);
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    echo_error(loader->runtime->log_context, "failed to create plugin library for path '%s'", path->buffer);
+    p_plugin_error_log(loader, error);
+
     return NEXUS_PROGRAM_ERRORS_FORWARD(error);
   }
 
@@ -259,46 +652,14 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
     goto failure;
   }
 
-  /* --- INTEGRITY VALIDATION --- */
+  echo_debug(loader->runtime->log_context, "inspected plugin metadata for '%s'", plugin->metadata.plugin_identifier);
 
-  {
-    static const byte zero_hash[NEXUS_HASH_SHA256_SIZE] = {0};
+  /* --- HASH VALIDATION --- */
 
-    boolean hash_present;
+  error = p_plugin_loader_plugin_hashes_validate(loader, plugin, metadata_data, metadata_size);
 
-    hash_present = !nexus_hash_equal_constant_time(plugin->metadata.sha256_hash_integrity, zero_hash, NEXUS_HASH_SHA256_SIZE);
-
-    if (loader->config.security_policy.require_integrity_hash && !hash_present) {
-      error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' is missing a required integrity hash",
-                                          plugin->metadata.plugin_identifier);
-
-      goto failure;
-    }
-
-    if (hash_present) {
-      byte plugin_hash[NEXUS_HASH_SHA256_SIZE];
-
-      const void *library_data;
-      uint64      library_size;
-
-      p_dynamic_library_mapped_data_get(plugin->library, &library_data, &library_size);
-
-      error = p_plugin_loader_plugin_integrity_hash_get(library_data, library_size, metadata_data, metadata_size, plugin_hash, NULL);
-
-      if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-        error = NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "issue getting integrity hash of plugin '%s'",
-                                          plugin->metadata.plugin_identifier);
-
-        goto failure;
-      }
-
-      if (!nexus_hash_equal_constant_time(plugin->metadata.sha256_hash_integrity, plugin_hash, NEXUS_HASH_SHA256_SIZE)) {
-        error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' integrity hash mismatch",
-                                            plugin->metadata.plugin_identifier);
-
-        goto failure;
-      }
-    }
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto failure;
   }
 
   /* --- ABI VALIDATION --- */
@@ -347,6 +708,8 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   */
 
   /* --- LIBRARY LOADING --- */
+
+  echo_debug(loader->runtime->log_context, "plugin '%s' passed pre-load validation; loading native library", plugin->metadata.plugin_identifier);
 
   error = proteus_dynamic_library_load(library);
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
@@ -401,9 +764,14 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
 
   *out_plugin = plugin;
 
+  echo_info(loader->runtime->log_context, "successfully loaded plugin '%s' (path='%s')", plugin->metadata.plugin_identifier, path->buffer);
+
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 
 failure:
+  echo_error(loader->runtime->log_context, "plugin load failed for path '%s'", path->buffer);
+  p_plugin_error_log(loader, error);
+
   p_plugin_loader_rollback(loader, plugin);
 
   return error;
@@ -411,10 +779,13 @@ failure:
 
 NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin) {
   NexusError *error;
+  boolean     was_active;
 
   NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(plugin != NULL, "plugin must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
+
+  was_active = plugin->plugin_initialized || plugin->library_loaded;
 
   /* --- DEINITIALIZE PLUGIN --- */
 
@@ -422,18 +793,29 @@ NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *
     error = plugin->descriptor.unload(plugin->user_data);
 
     if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      echo_error(loader->runtime->log_context, "plugin '%s' failed deinitialization", plugin->metadata.plugin_identifier);
+
       return p_plugin_callback_error_create(loader, plugin, error, GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE, "deinitialization");
     }
 
     plugin->plugin_initialized = FALSE;
     plugin->user_data          = NULL;
+
+    echo_debug(loader->runtime->log_context, "deinitialized plugin '%s'", plugin->metadata.plugin_identifier);
   }
 
   /* --- UNLOAD LIBRARY --- */
 
   error = p_plugin_library_unload(plugin);
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    echo_error(loader->runtime->log_context, "failed to unload native library of plugin '%s'", plugin->metadata.plugin_identifier);
+    p_plugin_error_log(loader, error);
+
     return NEXUS_PROGRAM_ERRORS_FORWARD(error);
+  }
+
+  if (was_active) {
+    echo_info(loader->runtime->log_context, "successfully unloaded plugin '%s'", plugin->metadata.plugin_identifier);
   }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
@@ -453,10 +835,15 @@ NexusError *proteus_plugin_loader_plugin_destroy(PPluginLoader *loader, PPlugin 
 
   error = p_plugin_library_release(plugin);
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    echo_error(loader->runtime->log_context, "failed to release library of plugin '%s'", plugin->metadata.plugin_identifier);
+    p_plugin_error_log(loader, error);
+
     return NEXUS_PROGRAM_ERRORS_FORWARD(error);
   }
 
   loader->plugin_count--;
+
+  echo_debug(loader->runtime->log_context, "destroyed plugin '%s'", plugin->metadata.plugin_identifier);
 
   nexus_memory_deallocate(plugin);
 
@@ -508,6 +895,10 @@ NexusError *p_plugin_loader_plugin_integrity_hash_get(const void *library_data, 
   field_offset = NEXUS_OFFSETOF(ProteusPluginMetadata, sha256_hash_integrity);
 
   /* --- BOUNDS VALIDATION --- */
+
+  if (library_size > UINT_LARGE_MAX_VAL || (uint64)(size_t)library_size != library_size) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY, "Library size exceeds supported hashing range.");
+  }
 
   if (metadata_offset > library_size || (uint64)metadata_size > library_size - metadata_offset || field_offset > metadata_size ||
       NEXUS_HASH_SHA256_SIZE > metadata_size - field_offset) {

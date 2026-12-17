@@ -86,7 +86,8 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_INVALID_LIBRARY, 0U, 3U, library, facility)                                                                                      \
   X(PROTEUS_LIBRARY_LOAD_FAILURE, 0U, 4U, library, facility)                                                                                         \
   X(PROTEUS_LIBRARY_UNLOAD_FAILURE, 0U, 5U, library, facility)                                                                                       \
-  X(PROTEUS_LIBRARY_SYMBOL_FAILURE, 0U, 6U, library, facility)
+  X(PROTEUS_LIBRARY_SYMBOL_FAILURE, 0U, 6U, library, facility)                                                                                       \
+  X(PROTEUS_LIBRARY_INVALID_TRUSTED_HASH, 0U, 7U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(NoesisLaurenError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -128,16 +129,34 @@ typedef struct PPluginLoaderConfiguration {
   struct {
     boolean
         require_integrity_hash; /* If required it needs an integrity hash supplied for the plugin, otherwise it only checks if the supplied hash is non-0. */
+
+    boolean require_trusted_hash;
   } security_policy;
 } PPluginLoaderConfiguration;
 
 typedef struct PPlugin PPlugin;
 
-extern PPluginLoader              *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoaderConfiguration configuration);
-extern void                        proteus_plugin_loader_destroy(PPluginLoader *loader);
-extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
+extern PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoaderConfiguration configuration);
+extern void           proteus_plugin_loader_destroy(PPluginLoader *loader);
 
+extern void proteus_plugin_loader_trusted_hash_add(PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
+                                                   const char *plugin_identifier, NexusSemanticVersion plugin_version);
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_trusted_hash_add_from_string(PPluginLoader *loader, const char *trusted_sha256_hash,
+                                                                                      const char          *plugin_identifier,
+                                                                                      NexusSemanticVersion plugin_version);
+extern boolean    proteus_plugin_loader_trusted_hash_remove(PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
+                                                            const char *plugin_identifier, NexusSemanticVersion plugin_version);
+extern boolean    proteus_plugin_loader_trusted_hash_exists(const PPluginLoader *loader, const char *plugin_identifier,
+                                                            NexusSemanticVersion plugin_version);
+extern boolean    proteus_plugin_loader_trusted_hash_contains(const PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
+                                                              const char *plugin_identifier, NexusSemanticVersion plugin_version);
+extern uint_large proteus_plugin_loader_trusted_hash_count_get(const PPluginLoader *loader, const char *plugin_identifier,
+                                                               NexusSemanticVersion plugin_version);
+extern uint_large proteus_plugin_loader_trusted_hashes_remove(PPluginLoader *loader, const char *plugin_identifier,
+                                                              NexusSemanticVersion plugin_version);
+extern void       proteus_plugin_loader_trusted_hashes_clear(PPluginLoader *loader);
+
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin);
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_destroy(PPluginLoader *loader, PPlugin *plugin);
-
-extern ProteusPluginMetadata proteus_plugin_loader_plugin_metadata_get(PPluginLoader *loader, PPlugin *plugin);
+extern ProteusPluginMetadata       proteus_plugin_loader_plugin_metadata_get(PPluginLoader *loader, PPlugin *plugin);

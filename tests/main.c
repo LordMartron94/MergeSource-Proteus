@@ -40,8 +40,12 @@ int main(int argc, char **argv) {
   config.structural_validation.strict_mode      = TRUE;
   config.structural_validation.pedantic_mode    = TRUE;
   config.security_policy.require_integrity_hash = TRUE;
+  config.security_policy.require_trusted_hash   = TRUE;
 
   loader = proteus_plugin_loader_create(runtime, config);
+
+  p_test_error_check(proteus_plugin_loader_trusted_hash_add_from_string(loader, "5e0a8226b4e6fbc1cd4ac8b31e4974058cd8ac22f70300b8ec841392b0c75631",
+                                                                        "proteus.test.hello_world", NEXUS_VERSION_PACK(0, 1, 0, 0)));
 
   /* --- PLUGIN LOADING --- */
 
