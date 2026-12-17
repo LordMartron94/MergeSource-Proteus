@@ -9,6 +9,8 @@ See: DESIGN.md
 #include <nexus.h>
 #include <echo.h>
 
+#include "proteus_plugin_api.h"
+
 /*
 This header file is intended for applications using Proteus to load plugins.
 
@@ -83,7 +85,8 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_INVALID_PATH, 0U, 2U, library, facility)                                                                                         \
   X(PROTEUS_LIBRARY_INVALID_LIBRARY, 0U, 3U, library, facility)                                                                                      \
   X(PROTEUS_LIBRARY_LOAD_FAILURE, 0U, 4U, library, facility)                                                                                         \
-  X(PROTEUS_LIBRARY_UNLOAD_FAILURE, 0U, 5U, library, facility)
+  X(PROTEUS_LIBRARY_UNLOAD_FAILURE, 0U, 5U, library, facility)                                                                                       \
+  X(PROTEUS_LIBRARY_SYMBOL_FAILURE, 0U, 6U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(NoesisLaurenError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -102,3 +105,32 @@ extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_destroy(PDynamicLibra
 
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_load(PDynamicLibrary *library);
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_unload(PDynamicLibrary *library);
+
+extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_symbol_get(PDynamicLibrary *library, const char *symbol, void **out_data);
+extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_symbol_inspect(PDynamicLibrary *library, const char *symbol, const void **out_data,
+                                                                          uint_large *out_size);
+
+extern void  proteus_dynamic_library_data_attach(PDynamicLibrary *library, void *user_data);
+extern void *proteus_dynamic_library_data_get(const PDynamicLibrary *library);
+
+/*
+The below API is significantly safer to use and internally uses the low-level wrapper API.
+*/
+
+typedef struct PPluginLoader PPluginLoader;
+
+typedef struct PPluginLoaderConfiguration {
+  boolean strict_mode;   /* in strict_mode, in addition to the ABI version check, also validates the size. */
+  boolean pedantic_mode; /* in pedantic_mode does every possible check */
+} PPluginLoaderConfiguration;
+
+typedef struct PPlugin PPlugin;
+
+extern PPluginLoader              *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoaderConfiguration configuration);
+extern void                        proteus_plugin_loader_destroy(PPluginLoader *loader);
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
+
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin);
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_destroy(PPluginLoader *loader, PPlugin *plugin);
+
+extern ProteusPluginMetadata proteus_plugin_loader_plugin_metadata_get(PPluginLoader *loader, PPlugin *plugin);

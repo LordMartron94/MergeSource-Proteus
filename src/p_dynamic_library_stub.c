@@ -4,19 +4,19 @@
 #  include "./p_internal.h"
 
 NexusError *p_dynamic_library_platform_initialize(const NexusPath *library_path, const byte *mapped_data, uint_large mapped_data_size,
-                                                  PLibraryPlatformData **out_platform_data) {
+                                                  PDynamicLibraryPlatformData **out_platform_data) {
   NEXUS_PLATFORM_UNSUPPORTED_RAISE("p_dynamic_library_platform_initialize");
 }
 
-void p_dynamic_library_platform_deinitialize(PLibraryPlatformData *platform_data) {
+void p_dynamic_library_platform_deinitialize(PDynamicLibraryPlatformData *platform_data) {
   NEXUS_PLATFORM_UNSUPPORTED_RAISE("p_dynamic_library_platform_deinitialize");
 }
 
-NexusError *p_dynamic_library_platform_load(PLibraryPlatformData *platform_data) {
+NexusError *p_dynamic_library_platform_load(PDynamicLibraryPlatformData *platform_data) {
   NEXUS_PLATFORM_UNSUPPORTED_RAISE("p_dynamic_library_platform_load");
 }
 
-NexusError *p_dynamic_library_platform_unload(PLibraryPlatformData *platform_data) {
+NexusError *p_dynamic_library_platform_unload(PDynamicLibraryPlatformData *platform_data) {
   NEXUS_PLATFORM_UNSUPPORTED_RAISE("p_dynamic_library_platform_unload");
 }
 
