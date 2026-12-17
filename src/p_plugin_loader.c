@@ -14,6 +14,8 @@ struct PPluginLoader {
   PPluginLoaderConfiguration config;
   NexusDataHashMap          *trusted_plugin_hashes; /* Owns one NexusDataList of digests per key. */
 
+  NexusDataHashMap *trusted_plugin_signers; /* Identifier + public key -> presence. */
+
   uint_large plugin_count;
 
   PPlugin *pending_cleanup;
@@ -145,11 +147,10 @@ typedef byte PPluginTrustedHashKey[PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U + N
 static void p_plugin_trusted_hash_key_create(const char *plugin_identifier, NexusSemanticVersion plugin_version, PPluginTrustedHashKey out_key) {
   uint_large identifier_length;
 
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(plugin_identifier != NULL, "plugin_identifier must not be NULL");
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(out_key != NULL, "out_key must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(plugin_identifier != NULL, "plugin_identifier must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(out_key != NULL, "out_key must not be NULL");
 
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(p_plugin_string_validate(plugin_identifier, PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U),
-                                    "Invalid plugin identifier.");
+  NEXUS_PROGRAM_PRECONDITION(p_plugin_string_validate(plugin_identifier, PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U), "Invalid plugin identifier.");
 
   identifier_length = nexus_strings_string_length_get(plugin_identifier);
 
@@ -216,7 +217,7 @@ static void p_plugin_trusted_hashes_clear_internal(PPluginLoader *loader) {
   nexus_data_hashmap_enumerator_initialize(loader->trusted_plugin_hashes, &enumerator);
 
   while (nexus_data_hashmap_enumerator_next(&enumerator, NULL, &value)) {
-    nexus_memory_bytes_copy(value, (void *)&hashes, NEXUS_SIZEOF(hashes)); /* NOLINT(bugprone-sizeof-expression) */
+    nexus_memory_bytes_copy(value, (void *)&hashes, NEXUS_SIZEOF(NexusDataList *));
     nexus_data_list_destroy(hashes);
   }
 
@@ -318,9 +319,8 @@ static NexusError *p_plugin_loader_plugin_hashes_validate(PPluginLoader *loader,
 
   if (trusted_hash_count != 0) {
     if (!p_plugin_trusted_hash_index_get(trusted_hashes, computed_hash, NULL)) {
-      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE,
-                                         "plugin '%s@%s' does not match any externally trusted hash (own_hash='%s')",
-                                         plugin->metadata.plugin_identifier, version_string, hash_string);
+      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s@%s' does not match any externally trusted hash",
+                                         plugin->metadata.plugin_identifier, version_string);
     }
 
     echo_info(loader->runtime->log_context, "plugin '%s@%s' matched a trusted SHA-256 digest: %s", plugin->metadata.plugin_identifier, version_string,
@@ -333,6 +333,163 @@ static NexusError *p_plugin_loader_plugin_hashes_validate(PPluginLoader *loader,
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
+/* ---------------------------------------------------------------------------- */
+/* TRUSTED SIGNERS                                                               */
+/* ---------------------------------------------------------------------------- */
+
+typedef byte PPluginTrustedSignerKey[PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U + NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
+
+static void p_plugin_trusted_signer_key_create(const char *plugin_identifier, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
+                                               PPluginTrustedSignerKey out_key) {
+  static const byte zero_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE] = {0};
+  uint_large        length;
+
+  NEXUS_PROGRAM_PRECONDITION(plugin_identifier != NULL && public_key != NULL && out_key != NULL, "Invalid signer registry key.");
+  NEXUS_PROGRAM_PRECONDITION(p_plugin_string_validate(plugin_identifier, PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U), "Invalid plugin identifier.");
+  NEXUS_PROGRAM_PRECONDITION(!nexus_hash_equal_constant_time(public_key, zero_key, sizeof(zero_key)), "An all-zero public key is not a signer.");
+  length = nexus_strings_string_length_get(plugin_identifier);
+  nexus_memory_bytes_clear(out_key, NEXUS_SIZEOF(PPluginTrustedSignerKey));
+  nexus_memory_bytes_copy(plugin_identifier, out_key, length);
+  nexus_memory_bytes_copy(public_key, out_key + PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U, NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE);
+}
+
+void proteus_plugin_loader_trusted_signer_add(PPluginLoader *loader, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
+                                              const char *plugin_identifier) {
+  static const byte       present = 1U;
+  PPluginTrustedSignerKey key;
+  char                    key_string[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE)];
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  p_plugin_trusted_signer_key_create(plugin_identifier, public_key, key);
+  if (nexus_data_hashmap_contains(loader->trusted_plugin_signers, key)) {
+    echo_debug(loader->runtime->log_context, "signer already registered for plugin '%s'", plugin_identifier);
+    return;
+  }
+  nexus_data_hashmap_put(loader->trusted_plugin_signers, key, &present);
+  nexus_hash_digest_format(public_key, NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE, key_string, sizeof(key_string));
+  echo_info(loader->runtime->log_context, "registered trusted Ed25519 signer for plugin '%s': %s", plugin_identifier, key_string);
+}
+
+NexusError *proteus_plugin_loader_trusted_signer_add_from_string(PPluginLoader *loader, const char *public_key_hex, const char *plugin_identifier) {
+  static const byte zero_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE] = {0};
+  byte              public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL && public_key_hex != NULL && plugin_identifier != NULL, "Invalid signer registration arguments.");
+  NEXUS_PROGRAM_PRECONDITION(p_plugin_string_validate(plugin_identifier, PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U), "Invalid plugin identifier.");
+  if (!nexus_hash_digest_parse(public_key_hex, public_key, sizeof(public_key)) ||
+      nexus_hash_equal_constant_time(public_key, zero_key, sizeof(zero_key))) {
+    echo_warning(loader->runtime->log_context, "invalid Ed25519 signer key supplied for plugin '%s'", plugin_identifier);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNER_KEY, "Expected a nonzero 32-byte Ed25519 public key in hexadecimal.");
+  }
+  proteus_plugin_loader_trusted_signer_add(loader, public_key, plugin_identifier);
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+boolean proteus_plugin_loader_trusted_signer_remove(PPluginLoader *loader, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
+                                                    const char *plugin_identifier) {
+  PPluginTrustedSignerKey key;
+  char                    key_string[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE)];
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  p_plugin_trusted_signer_key_create(plugin_identifier, public_key, key);
+  if (!nexus_data_hashmap_remove(loader->trusted_plugin_signers, key, NULL)) {
+    return FALSE;
+  }
+  nexus_hash_digest_format(public_key, NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE, key_string, sizeof(key_string));
+  echo_info(loader->runtime->log_context, "revoked trusted Ed25519 signer for plugin '%s': %s", plugin_identifier, key_string);
+  if (!loader->config.security_policy.require_trusted_signer) {
+    echo_warning(loader->runtime->log_context, "trusted signers are optional; revocation alone does not deny an untrusted signature");
+  }
+  return TRUE;
+}
+
+boolean proteus_plugin_loader_trusted_signer_contains(const PPluginLoader *loader, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
+                                                      const char *plugin_identifier) {
+  PPluginTrustedSignerKey key;
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  p_plugin_trusted_signer_key_create(plugin_identifier, public_key, key);
+  return nexus_data_hashmap_contains(loader->trusted_plugin_signers, key);
+}
+
+void proteus_plugin_loader_trusted_signers_clear(PPluginLoader *loader) {
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  nexus_data_hashmap_clear(loader->trusted_plugin_signers);
+  echo_info(loader->runtime->log_context, "cleared trusted plugin signer registry");
+  if (!loader->config.security_policy.require_trusted_signer) {
+    echo_warning(loader->runtime->log_context, "trusted signer verification remains optional");
+  }
+}
+
+static NexusError *p_plugin_loader_plugin_signature_validate(PPluginLoader *loader, PPlugin *plugin, const void *metadata_data,
+                                                             uint_large metadata_size) {
+  NexusError            *error;
+  const void            *library_data;
+  uint64                 library_size;
+  const void            *signature_data;
+  uint_large             signature_size;
+  ProteusPluginSignature record;
+  boolean                signature_present = FALSE;
+  boolean                signature_valid;
+  boolean                signer_trusted;
+  byte                   message[P_PLUGIN_SIGNATURE_MESSAGE_SIZE];
+  char                   key_string[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE)];
+
+  /* Legacy v1 plugins have no signing contract. A v2 record is mandatory,
+     even for unsigned plugins; a lookup failure must never mean unsigned. */
+  if (plugin->metadata.metadata_version == PROTEUS_METADATA_VERSION) {
+    error = proteus_dynamic_library_symbol_inspect(plugin->library, PROTEUS_PLUGIN_SIGNATURE_SYMBOL, &signature_data, &signature_size);
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNATURE, "plugin '%s' has no inspectable v2 signature record",
+                                       plugin->metadata.plugin_identifier);
+    }
+    p_dynamic_library_mapped_data_get(plugin->library, &library_data, &library_size);
+    error = p_plugin_signature_record_read(library_data, library_size, metadata_data, metadata_size, signature_data, signature_size, &record,
+                                           &signature_present);
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNATURE, "plugin '%s' has an invalid signature record",
+                                       plugin->metadata.plugin_identifier);
+    }
+  }
+
+  if (!signature_present) {
+    if (loader->config.security_policy.require_signature || loader->config.security_policy.require_trusted_signer) {
+      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNATURE, "plugin '%s' is missing a required signature",
+                                         plugin->metadata.plugin_identifier);
+    }
+    echo_debug(loader->runtime->log_context, "plugin '%s' is unsigned; signature is optional", plugin->metadata.plugin_identifier);
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  signer_trusted = proteus_plugin_loader_trusted_signer_contains(loader, record.public_key, plugin->metadata.plugin_identifier);
+  if (loader->config.security_policy.require_trusted_signer && !signer_trusted) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNATURE, "plugin '%s' has no authorized signer key",
+                                       plugin->metadata.plugin_identifier);
+  }
+  error = p_plugin_signature_message_get(library_data, library_size, metadata_data, metadata_size, signature_data, signature_size, message);
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNATURE, "plugin '%s' signature message calculation failed",
+                                     plugin->metadata.plugin_identifier);
+  }
+  error = nexus_signature_ed25519_verify(record.public_key, message, sizeof(message), record.signature, &signature_valid);
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNATURE, "plugin '%s' signature backend failed",
+                                     plugin->metadata.plugin_identifier);
+  }
+  if (!signature_valid) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNATURE, "plugin '%s' signature verification failed",
+                                       plugin->metadata.plugin_identifier);
+  }
+  nexus_hash_digest_format(record.public_key, NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE, key_string, sizeof(key_string));
+  if (signer_trusted) {
+    echo_info(loader->runtime->log_context, "plugin '%s' signature verified under authorized key %s", plugin->metadata.plugin_identifier, key_string);
+  } else {
+    echo_warning(loader->runtime->log_context, "plugin '%s' has a valid but UNTRUSTED signature under key %s", plugin->metadata.plugin_identifier,
+                 key_string);
+  }
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
 PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoaderConfiguration config) {
   PPluginLoader         *loader;
   NexusDataHashMapConfig hashmap_cfg;
@@ -340,12 +497,13 @@ PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoad
 
   NEXUS_PROGRAM_PRECONDITION(runtime != NULL, "runtime must not be NULL");
 
-  loader                        = (PPluginLoader *)nexus_memory_allocate(NEXUS_SIZEOF(*loader));
-  loader->runtime               = runtime;
-  loader->config                = config;
-  loader->plugin_count          = 0;
-  loader->pending_cleanup       = NULL;
-  loader->trusted_plugin_hashes = NULL;
+  loader                         = (PPluginLoader *)nexus_memory_allocate(NEXUS_SIZEOF(*loader));
+  loader->runtime                = runtime;
+  loader->config                 = config;
+  loader->plugin_count           = 0;
+  loader->pending_cleanup        = NULL;
+  loader->trusted_plugin_hashes  = NULL;
+  loader->trusted_plugin_signers = NULL;
 
   nexus_data_hashmap_config_initialize(&hashmap_cfg, NEXUS_SIZEOF(PPluginTrustedHashKey), NEXUS_SIZEOF(NexusDataList *));
 
@@ -356,9 +514,20 @@ PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoad
     NEXUS_PROGRAM_PANIC_ERROR(error);
   }
 
-  echo_info(runtime->log_context, "Loader initialized with {strict=%s,pedantic=%s,require_integrity_hash=%s,require_trusted_hash=%s}",
+  nexus_data_hashmap_config_initialize(&hashmap_cfg, NEXUS_SIZEOF(PPluginTrustedSignerKey), NEXUS_SIZEOF(byte));
+  error = nexus_data_hashmap_create(&hashmap_cfg, &loader->trusted_plugin_signers);
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    nexus_data_hashmap_destroy(loader->trusted_plugin_hashes);
+    nexus_memory_deallocate(loader);
+    NEXUS_PROGRAM_PANIC_ERROR(error);
+  }
+
+  echo_info(runtime->log_context,
+            "Loader initialized with "
+            "{strict=%s,pedantic=%s,require_integrity_hash=%s,require_trusted_hash=%s,require_signature=%s,require_trusted_signer=%s}",
             config.structural_validation.strict_mode ? "TRUE" : "FALSE", config.structural_validation.pedantic_mode ? "TRUE" : "FALSE",
-            config.security_policy.require_integrity_hash ? "TRUE" : "FALSE", config.security_policy.require_trusted_hash ? "TRUE" : "FALSE");
+            config.security_policy.require_integrity_hash ? "TRUE" : "FALSE", config.security_policy.require_trusted_hash ? "TRUE" : "FALSE",
+            config.security_policy.require_signature ? "TRUE" : "FALSE", config.security_policy.require_trusted_signer ? "TRUE" : "FALSE");
 
   return loader;
 }
@@ -383,6 +552,7 @@ void proteus_plugin_loader_destroy(PPluginLoader *loader) {
 
   p_plugin_trusted_hashes_clear_internal(loader);
   nexus_data_hashmap_destroy(loader->trusted_plugin_hashes);
+  nexus_data_hashmap_destroy(loader->trusted_plugin_signers);
 
   echo_debug(loader->runtime->log_context, "destroyed plugin loader");
 
@@ -396,8 +566,8 @@ void proteus_plugin_loader_trusted_hash_add(PPluginLoader *loader, const byte tr
   char                  version_string[64];
   char                  hash_string[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_HASH_SHA256_SIZE)];
 
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
 
   p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
   hashes = p_plugin_trusted_hashes_get(loader, key);
@@ -415,7 +585,7 @@ void proteus_plugin_loader_trusted_hash_add(PPluginLoader *loader, const byte tr
   if (hashes == NULL) {
     hashes = nexus_data_list_create(NEXUS_HASH_SHA256_SIZE, 4U);
     (void)nexus_data_list_append(hashes, trusted_sha256_hash);
-    nexus_data_hashmap_put(loader->trusted_plugin_hashes, key, (const void *)&hashes);
+    nexus_data_hashmap_put(loader->trusted_plugin_hashes, key, (void *)&hashes);
   } else {
     (void)nexus_data_list_append(hashes, trusted_sha256_hash);
   }
@@ -427,20 +597,14 @@ void proteus_plugin_loader_trusted_hash_add(PPluginLoader *loader, const byte tr
 NexusError *proteus_plugin_loader_trusted_hash_add_from_string(PPluginLoader *loader, const char *trusted_sha256_hash, const char *plugin_identifier,
                                                                NexusSemanticVersion plugin_version) {
   byte digest[NEXUS_HASH_SHA256_SIZE];
-
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(plugin_identifier != NULL, "plugin_identifier must not be NULL");
-
-  if (!nexus_hash_digest_parse(trusted_sha256_hash, digest, NEXUS_HASH_SHA256_SIZE)) {
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL && trusted_sha256_hash != NULL && plugin_identifier != NULL,
+                             "Invalid trusted hash registration arguments.");
+  NEXUS_PROGRAM_PRECONDITION(p_plugin_string_validate(plugin_identifier, PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U), "Invalid plugin identifier.");
+  if (!nexus_hash_digest_parse(trusted_sha256_hash, digest, sizeof(digest))) {
     echo_warning(loader->runtime->log_context, "invalid trusted SHA-256 digest supplied for plugin '%s'", plugin_identifier);
-
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_TRUSTED_HASH,
-                                       "trusted SHA-256 digest must contain exactly 64 hexadecimal characters");
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_TRUSTED_HASH, "Expected 64 hexadecimal digest characters.");
   }
-
   proteus_plugin_loader_trusted_hash_add(loader, digest, plugin_identifier, plugin_version);
-
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
@@ -454,8 +618,8 @@ boolean proteus_plugin_loader_trusted_hash_remove(PPluginLoader *loader, const b
   char                  version_string[64];
   char                  hash_string[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_HASH_SHA256_SIZE)];
 
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
 
   p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
   hashes = p_plugin_trusted_hashes_get(loader, key);
@@ -475,7 +639,7 @@ boolean proteus_plugin_loader_trusted_hash_remove(PPluginLoader *loader, const b
 
   if (remaining == 0) {
     removed = nexus_data_hashmap_remove(loader->trusted_plugin_hashes, key, NULL);
-    NEXUS_PROGRAM_PRECONDITION_ALWAYS(removed, "Trusted hash registry is inconsistent.");
+    NEXUS_PROGRAM_PRECONDITION(removed, "Trusted hash registry is inconsistent.");
 
     nexus_data_list_destroy(hashes);
   }
@@ -499,8 +663,8 @@ boolean proteus_plugin_loader_trusted_hash_contains(const PPluginLoader *loader,
   PPluginTrustedHashKey key;
   const NexusDataList  *hashes;
 
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(trusted_sha256_hash != NULL, "trusted_sha256_hash must not be NULL");
 
   p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
   hashes = p_plugin_trusted_hashes_get(loader, key);
@@ -513,7 +677,7 @@ uint_large proteus_plugin_loader_trusted_hash_count_get(const PPluginLoader *loa
   PPluginTrustedHashKey key;
   const NexusDataList  *hashes;
 
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
 
   p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
   hashes = p_plugin_trusted_hashes_get(loader, key);
@@ -526,7 +690,7 @@ uint_large proteus_plugin_loader_trusted_hashes_remove(PPluginLoader *loader, co
   uint_large            count;
   char                  version_string[64];
 
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
 
   p_plugin_trusted_hash_key_create(plugin_identifier, plugin_version, key);
   count = p_plugin_trusted_hashes_remove_key(loader, key);
@@ -548,7 +712,7 @@ uint_large proteus_plugin_loader_trusted_hashes_remove(PPluginLoader *loader, co
 void proteus_plugin_loader_trusted_hashes_clear(PPluginLoader *loader) {
   uint_large group_count;
 
-  NEXUS_PROGRAM_PRECONDITION_ALWAYS(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
 
   group_count = nexus_data_hashmap_length_get(loader->trusted_plugin_hashes);
   p_plugin_trusted_hashes_clear_internal(loader);
@@ -680,6 +844,13 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
     goto failure;
   }
 
+  /* --- SIGNATURE VALIDATION --- */
+
+  error = p_plugin_loader_plugin_signature_validate(loader, plugin, metadata_data, metadata_size);
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto failure;
+  }
+
   /* --- DESCRIPTOR STRUCTURAL VALIDATION --- */
 
   error = proteus_dynamic_library_symbol_inspect(library, PROTEUS_PLUGIN_DESCRIPTOR_SYMBOL, &descriptor_file_data, &descriptor_size);
@@ -703,7 +874,7 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   TODO:
   - Client ABI validation.
   - Client API validation.
-  - Plugin authenticity validation.
+  - Persistent publisher identity, key rotation and credential management.
   - Pedantic function schema validation.
   */
 

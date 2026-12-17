@@ -37,14 +37,21 @@ int main(int argc, char **argv) {
 
   runtime = proteus_runtime_create(echo, NULL);
 
-  config.structural_validation.strict_mode      = TRUE;
-  config.structural_validation.pedantic_mode    = TRUE;
+  nexus_memory_object_clear(config);
+
+  config.structural_validation.strict_mode   = TRUE;
+  config.structural_validation.pedantic_mode = TRUE;
+
   config.security_policy.require_integrity_hash = TRUE;
   config.security_policy.require_trusted_hash   = TRUE;
+  config.security_policy.require_signature      = TRUE;
+  config.security_policy.require_trusted_signer = TRUE;
 
   loader = proteus_plugin_loader_create(runtime, config);
 
-  p_test_error_check(proteus_plugin_loader_trusted_hash_add_from_string(loader, "5e0a8226b4e6fbc1cd4ac8b31e4974058cd8ac22f70300b8ec841392b0c75631",
+  p_test_error_check(proteus_plugin_loader_trusted_signer_add_from_string(loader, "6136ed5968711a0cc7f0481c858c3aea561da10f353a5846341461787593434f",
+                                                                          "proteus.test.hello_world"));
+  p_test_error_check(proteus_plugin_loader_trusted_hash_add_from_string(loader, "d0687a313cd5507bd384c050eca2e8bde9acfe4d196d329eb85e653f6181aed6",
                                                                         "proteus.test.hello_world", NEXUS_VERSION_PACK(0, 1, 0, 0)));
 
   /* --- PLUGIN LOADING --- */

@@ -29,3 +29,14 @@ extern NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlat
 extern NEXUS_NODISCARD NexusError *p_plugin_loader_plugin_integrity_hash_get(const void *library_data, uint64 library_size, const void *metadata_data,
                                                                              uint_large metadata_size, byte out_digest[NEXUS_HASH_SHA256_SIZE],
                                                                              uint64 *out_hash_offset);
+
+#define P_PLUGIN_SIGNATURE_DOMAIN       "PROTEUS-PLUGIN-SIGNATURE-V1"
+#define P_PLUGIN_SIGNATURE_MESSAGE_SIZE (NEXUS_SIZEOF(P_PLUGIN_SIGNATURE_DOMAIN) - 1U + NEXUS_HASH_SHA256_SIZE)
+
+extern NEXUS_NODISCARD NexusError *p_plugin_signature_record_read(const void *library_data, uint64 library_size, const void *metadata_data,
+                                                                  uint_large metadata_size, const void *signature_data, uint_large signature_size,
+                                                                  ProteusPluginSignature *out_record, boolean *out_present);
+
+extern NEXUS_NODISCARD NexusError *p_plugin_signature_message_get(const void *library_data, uint64 library_size, const void *metadata_data,
+                                                                  uint_large metadata_size, const void *signature_data, uint_large signature_size,
+                                                                  byte out_message[P_PLUGIN_SIGNATURE_MESSAGE_SIZE]);

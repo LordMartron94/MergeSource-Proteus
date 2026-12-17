@@ -87,7 +87,9 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_LOAD_FAILURE, 0U, 4U, library, facility)                                                                                         \
   X(PROTEUS_LIBRARY_UNLOAD_FAILURE, 0U, 5U, library, facility)                                                                                       \
   X(PROTEUS_LIBRARY_SYMBOL_FAILURE, 0U, 6U, library, facility)                                                                                       \
-  X(PROTEUS_LIBRARY_INVALID_TRUSTED_HASH, 0U, 7U, library, facility)
+  X(PROTEUS_LIBRARY_INVALID_TRUSTED_HASH, 0U, 7U, library, facility)                                                                                 \
+  X(PROTEUS_LIBRARY_INVALID_SIGNATURE, 0U, 8U, library, facility)                                                                                    \
+  X(PROTEUS_LIBRARY_INVALID_SIGNER_KEY, 0U, 9U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(NoesisLaurenError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -131,6 +133,8 @@ typedef struct PPluginLoaderConfiguration {
         require_integrity_hash; /* If required it needs an integrity hash supplied for the plugin, otherwise it only checks if the supplied hash is non-0. */
 
     boolean require_trusted_hash;
+    boolean require_signature;
+    boolean require_trusted_signer;
   } security_policy;
 } PPluginLoaderConfiguration;
 
@@ -156,7 +160,24 @@ extern uint_large proteus_plugin_loader_trusted_hashes_remove(PPluginLoader *loa
                                                               NexusSemanticVersion plugin_version);
 extern void       proteus_plugin_loader_trusted_hashes_clear(PPluginLoader *loader);
 
+extern void proteus_plugin_loader_trusted_signer_add(PPluginLoader *loader, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
+                                                     const char *plugin_identifier);
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_trusted_signer_add_from_string(PPluginLoader *loader, const char *public_key_hex,
+                                                                                        const char *plugin_identifier);
+extern boolean proteus_plugin_loader_trusted_signer_remove(PPluginLoader *loader, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
+                                                           const char *plugin_identifier);
+extern boolean proteus_plugin_loader_trusted_signer_contains(const PPluginLoader *loader,
+                                                             const byte           public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
+                                                             const char          *plugin_identifier);
+extern void    proteus_plugin_loader_trusted_signers_clear(PPluginLoader *loader);
+
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin);
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_destroy(PPluginLoader *loader, PPlugin *plugin);
 extern ProteusPluginMetadata       proteus_plugin_loader_plugin_metadata_get(PPluginLoader *loader, PPlugin *plugin);
+
+/*
+TODO:
+- Extract trusted hash manager into credential library
+- Extract signature and trusted identity stuff into credential library
+*/

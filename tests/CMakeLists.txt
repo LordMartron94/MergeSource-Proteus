@@ -11,6 +11,10 @@ add_dependencies(proteus_test
     proteus_test_hello_world
 )
 
+if(TARGET proteus_sign)
+    add_dependencies(proteus_test proteus_sign)
+endif()
+
 target_compile_definitions(proteus_test PRIVATE
     PROTEUS_TEST_PLUGIN_PATH="$<TARGET_FILE:proteus_test_hello_world>"
 )

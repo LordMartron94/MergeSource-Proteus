@@ -69,16 +69,32 @@ typedef struct ProteusPluginDescriptor {
 /* PLUGIN DECLARATION                                                           */
 /* ---------------------------------------------------------------------------- */
 
+#define PROTEUS_PLUGIN_SIGNATURE_SYMBOL     "proteus_plugin_signature"
+#define PROTEUS_SIGNATURE_FORMAT_VERSION    1U
+#define PROTEUS_SIGNATURE_ALGORITHM_ED25519 1U
+
+typedef struct ProteusPluginSignature {
+  uint32 format_version;
+  uint32 structure_size;
+  uint32 algorithm;
+  byte   public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
+  byte   signature[NEXUS_SIGNATURE_ED25519_SIZE];
+} ProteusPluginSignature;
+
+typedef char ProteusPluginSignatureSizeCheck[(NEXUS_SIZEOF(ProteusPluginSignature) == 108U) ? 1 : -1];
+
+#define PROTEUS_PLUGIN_SIGNATURE_DEFINE()                                                                                                            \
+  PROTEUS_PLUGIN_EXPORT const ProteusPluginSignature proteus_plugin_signature = {                                                                    \
+      PROTEUS_SIGNATURE_FORMAT_VERSION, (uint32)NEXUS_SIZEOF(ProteusPluginSignature), PROTEUS_SIGNATURE_ALGORITHM_ED25519, {0}, {0}}
+
+/* Replace the original PROTEUS_PLUGIN_METADATA_DEFINE macro. This keeps both
+   PROTEUS_PLUGIN_DEFINE and separate metadata/descriptor macro users working. */
 #define PROTEUS_PLUGIN_METADATA_DEFINE(name, identifier, version)                                                                                    \
   typedef char ProteusPluginNameLengthCheck[(NEXUS_SIZEOF("" name) <= PROTEUS_PLUGIN_NAME_LENGTH_MAX + 1U) ? 1 : -1];                                \
   typedef char ProteusPluginIdentifierLengthCheck[(NEXUS_SIZEOF("" identifier) <= PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U) ? 1 : -1];              \
-  PROTEUS_PLUGIN_EXPORT const ProteusPluginMetadata proteus_plugin_metadata = {PROTEUS_METADATA_VERSION, /* NOLINT(misc-use-internal-linkage) */     \
-                                                                               (uint32)NEXUS_SIZEOF(ProteusPluginMetadata),                          \
-                                                                               PROTEUS_ABI_VERSION,                                                  \
-                                                                               (version),                                                            \
-                                                                               name,                                                                 \
-                                                                               identifier,                                                           \
-                                                                               {0}}
+  PROTEUS_PLUGIN_EXPORT const ProteusPluginMetadata proteus_plugin_metadata = /* NOLINT(misc-use-internal-linkage) */                                \
+      {PROTEUS_METADATA_VERSION, (uint32)NEXUS_SIZEOF(ProteusPluginMetadata), PROTEUS_ABI_VERSION, (version), name, identifier, {0}};                \
+  PROTEUS_PLUGIN_SIGNATURE_DEFINE()
 
 #define PROTEUS_PLUGIN_DESCRIPTOR_DEFINE(initialize_fn, deinitialize_fn)                                                                             \
   PROTEUS_PLUGIN_EXPORT const ProteusPluginDescriptor proteus_plugin_descriptor = {(initialize_fn), /* NOLINT(misc-use-internal-linkage) */          \
