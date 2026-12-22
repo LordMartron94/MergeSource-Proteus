@@ -10,10 +10,37 @@ open for subsequent design.
 The public interface is `proteus.h`. See [DESIGN.md](DESIGN.md) for the library
 boundary and dependency responsibilities.
 
-Within MergeSource, build the shared library with:
+## Dependencies and build
+
+On Debian 12, run `sudo apt install build-essential cmake git libssl-dev`.
+Other Linux systems need C and C++ compilers, CMake 3.20+, Git and OpenSSL 3
+development files. Nexus fetches stb, xxHash, BLAKE3 and Argon2 during
+configuration.
+
+Start in a new directory containing this checkout named `proteus`.
+Clone the dependencies beside it.
 
 ```sh
-make TARGET=proteus JOBS=2
+git clone --branch public https://github.com/LordMartron94/MergeSource-Nexus.git nexus
+git clone --branch public https://github.com/LordMartron94/MergeSource-Echo.git echo
+```
+
+Save this as `CMakeLists.txt` in the same parent directory.
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(BuildProteus LANGUAGES C)
+include(CTest)
+add_subdirectory(nexus)
+add_subdirectory(echo)
+add_subdirectory(proteus)
+```
+
+Build from that parent directory.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2 --target proteus
 ```
 
 CMake consumers link `Proteus::Proteus`. Create a `ProteusRuntime` with a
