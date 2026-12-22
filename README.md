@@ -79,6 +79,12 @@ can observe a mixture of concurrent source writes; admission validates the
 resulting frozen bytes. The kernel, native loader, host configuration and
 native dependencies remain trusted.
 
+`proteus_plugin_loader_dependency_allow` lists the native libraries a plugin may
+link against. With a list, a plugin naming any other library is refused before
+it is loaded; `pedantic_mode` requires one. Only the plugin's own list is read,
+not what its dependencies contain or need, and it cannot stop a plugin from
+opening a library while it runs.
+
 Capture adds one linear file copy, memory-backed storage and one descriptor per
 live image. Linux must permit executable, sealable memfds and provide the
 `/proc/self/fd` loader alias. Failure returns an error without a source-path or

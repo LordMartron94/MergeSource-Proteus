@@ -488,6 +488,138 @@ static boolean p_dynamic_library_platform_address_resolve(PDynamicLibraryPlatfor
   return found;
 }
 
+/* --- DEPENDENCY INSPECTION --- */
+
+/* The cursor is a byte offset into the dynamic table. */
+NexusError *p_dynamic_library_platform_dependency_next(PDynamicLibraryPlatformData *platform_data, uint64 *cursor, const char **out_name) {
+  NexusByteReader *reader;
+  const byte      *string_table = NULL;
+  const byte      *mapped_dynamic;
+  uint64           mapped_dynamic_size;
+  uint64           string_table_size;
+  uint64           dynamic_address = 0;
+  uint64           string_address  = 0;
+  uint64           string_size     = 0;
+  uint64           entry_offset;
+  uint64           name_offset;
+  uint64           name_end;
+  uint32           dynamic_count     = 0;
+  uint32           string_count      = 0;
+  uint32           string_size_count = 0;
+  uint64           dependency_offset = 0;
+  uint64           dependency_cursor = 0;
+  boolean          dependency_found  = FALSE;
+  uint16           i;
+
+  NEXUS_PROGRAM_PRECONDITION(platform_data != NULL, "platform_data must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(cursor != NULL, "cursor must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(out_name != NULL, "out_name must not be NULL");
+
+  *out_name = NULL;
+  reader    = &platform_data->reader;
+
+  /* --- DYNAMIC TABLE LOCATION --- */
+
+  /* Initialization read the table of the first PT_DYNAMIC at its file offset.
+     The native loader takes the last one, at its virtual address. Both must be
+     the same table, or the names found here are not the names it loads. */
+  for (i = 0; i < platform_data->program_entry_count; i++) {
+    const byte *header = &platform_data->mapped_data[platform_data->program_offset + ((uint64)platform_data->program_entry_size * i)];
+
+    if (nexus_bits_reader_uint32_read(reader, header) != PT_DYNAMIC) {
+      continue;
+    }
+
+#  if NEXUS_ARCHITECTURE_BITS_NATIVE == 32
+    dynamic_address = nexus_bits_reader_uint32_read(reader, header + 0x08);
+#  else
+    dynamic_address = nexus_bits_reader_uint64_read(reader, header + 0x10);
+#  endif
+    dynamic_count++;
+  }
+
+  if (dynamic_count != 1U || !p_dynamic_library_platform_address_resolve(platform_data, dynamic_address, &mapped_dynamic, &mapped_dynamic_size) ||
+      mapped_dynamic != platform_data->mapped_data + platform_data->dynamic_offset) {
+    goto invalid;
+  }
+
+  /* --- DYNAMIC TABLE --- */
+
+  for (entry_offset = 0;;) {
+    const byte *entry = &platform_data->mapped_data[platform_data->dynamic_offset + entry_offset];
+    int64       tag;
+    uint64      value;
+
+    /* Initialization already checked the complete entries and terminator. */
+#  if NEXUS_ARCHITECTURE_BITS_NATIVE == 32
+    if (platform_data->dynamic_size - entry_offset < 8) {
+      goto invalid;
+    }
+
+    tag   = nexus_bits_reader_int32_read(reader, entry);
+    value = nexus_bits_reader_uint32_read(reader, entry + 4);
+    entry_offset += 8;
+#  else
+    if (platform_data->dynamic_size - entry_offset < 16) {
+      goto invalid;
+    }
+
+    tag   = nexus_bits_reader_int64_read(reader, entry);
+    value = nexus_bits_reader_uint64_read(reader, entry + 8);
+    entry_offset += 16;
+#  endif
+
+    if (tag == DT_NULL) {
+      break;
+    }
+
+    if (tag == DT_STRTAB) {
+      string_address = value;
+      string_count++;
+    } else if (tag == DT_STRSZ) {
+      string_size = value;
+      string_size_count++;
+    } else if ((tag == DT_NEEDED || tag == DT_FILTER || tag == DT_AUXILIARY) && !dependency_found && entry_offset > *cursor) {
+      dependency_offset = value;
+      dependency_cursor = entry_offset;
+      dependency_found  = TRUE;
+    }
+  }
+
+  if (!dependency_found) {
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  /* --- NAME --- */
+
+  if (string_count != 1U || string_size_count != 1U ||
+      !p_dynamic_library_platform_address_resolve(platform_data, string_address, &string_table, &string_table_size) ||
+      string_size > string_table_size) {
+    goto invalid;
+  }
+
+  name_offset = dependency_offset;
+
+  for (name_end = name_offset; name_end < string_size; name_end++) {
+    if (string_table[name_end] == '\0') {
+      break;
+    }
+  }
+
+  if (name_end >= string_size) {
+    goto invalid;
+  }
+
+  *out_name = (const char *)(string_table + name_offset);
+  *cursor   = dependency_cursor;
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+
+invalid:
+  return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY, "Invalid or ambiguous ELF dependency metadata in library '%s'.",
+                                     platform_data->library_path->buffer);
+}
+
 /* --- RAW SYMBOL INSPECTION --- */
 NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformData *platform_data, const char *symbol, const void **out_data,
                                                       uint_large *out_size) {

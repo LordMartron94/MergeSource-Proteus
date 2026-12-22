@@ -91,7 +91,9 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_INVALID_SIGNATURE, 0U, 8U, library, facility)                                                                                    \
   X(PROTEUS_LIBRARY_INVALID_SIGNER_KEY, 0U, 9U, library, facility)                                                                                   \
   X(PROTEUS_LIBRARY_RESIDENT, 0U, 10U, library, facility)                                                                                            \
-  X(PROTEUS_LIBRARY_UNAUTHENTICATED, 0U, 11U, library, facility)
+  X(PROTEUS_LIBRARY_UNAUTHENTICATED, 0U, 11U, library, facility)                                                                                     \
+  X(PROTEUS_LIBRARY_REJECTED_VERSION, 0U, 12U, library, facility)                                                                                    \
+  X(PROTEUS_LIBRARY_DISALLOWED_DEPENDENCY, 0U, 13U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(ProteusError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -220,7 +222,8 @@ Description:
   A signature that is present but does not verify is always refused.
 Fields:
   strict_mode    in addition to the ABI version check, also validates sizes
-  pedantic_mode  every possible check; implies strict_mode and require_signature
+  pedantic_mode  every possible check; implies strict_mode and require_signature,
+    and requires a dependency list
   security_policy.allow_unauthenticated  admits plugins with neither form; the
     require_ flags still demand their form. Combining it with pedantic_mode is
     a programmer error.
@@ -301,6 +304,43 @@ extern boolean proteus_plugin_loader_trusted_signer_contains(const PPluginLoader
                                                              const byte           public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
                                                              const char          *plugin_identifier);
 extern void    proteus_plugin_loader_trusted_signers_clear(PPluginLoader *loader);
+
+/*
+Summary: allow plugins to link against one native library.
+Description:
+  A loader with no entry does not restrict dependencies, except in
+  pedantic_mode, which then refuses every load. With entries, a plugin naming any
+  other library as needed, filter or auxiliary filter is refused before any of
+  its code or its dependencies' code runs, and the error names that library.
+  Names are compared exactly as the plugin records them (usually a soname such
+  as "libc.so.6"). Only the plugin's own list is checked: neither the contents of
+  dependencies nor what they need, nor what the plugin opens while running.
+Params:
+  loader        borrowed
+  library_name  borrowed for the call; copied
+Errors: NULL arguments or an empty name assert.
+Thread-safety: serialize operations on a loader.
+*/
+extern void proteus_plugin_loader_dependency_allow(PPluginLoader *loader, const char *library_name);
+
+/*
+Summary: state which versions of one plugin the loader accepts.
+Description:
+  Applies to later loads of that identifier and replaces an earlier constraint
+  for it. A refused load returns REJECTED_VERSION before any plugin code runs.
+  Plugins already loaded keep running. An identifier without a constraint may
+  have any version.
+Params:
+  loader             borrowed
+  plugin_identifier  exact identifier, copied; namespaces are not expanded
+  constraint         copied, because later loads are checked against it
+Errors:
+  NULL arguments, an invalid identifier or form, more than
+  PROTEUS_VERSION_EXCLUSIONS_MAXIMUM exclusions, or a range whose minimum
+  exceeds its maximum, assert.
+*/
+extern void proteus_plugin_loader_plugin_constraint_set(PPluginLoader *loader, const char *plugin_identifier,
+                                                        const ProteusVersionConstraint *constraint);
 
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin);

@@ -65,6 +65,11 @@ int main(int argc, char **argv) {
 
   loader = proteus_plugin_loader_create(runtime, config);
 
+  /* pedantic_mode requires the list of what a plugin may link against. */
+  proteus_plugin_loader_dependency_allow(loader, "libc.so.6");
+  proteus_plugin_loader_dependency_allow(loader, "libnexus.so");
+  proteus_plugin_loader_dependency_allow(loader, "libecho.so");
+
   {
     PDynamicLibrary       *reference;
     NexusPath              reference_path = nexus_filesystem_path_create(PROTEUS_TEST_PLUGIN_PATH);
