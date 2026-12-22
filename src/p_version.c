@@ -3,6 +3,13 @@
 #include "../proteus_plugin_api.h"
 #include "./p_internal.h"
 
+boolean p_version_constraint_validate(const ProteusVersionConstraint *constraint) {
+  NEXUS_PROGRAM_PRECONDITION(constraint != NULL, "constraint must not be NULL");
+
+  return constraint->form >= PVF_COMPATIBLE && constraint->form <= PVF_RANGE && constraint->excluded_count <= PROTEUS_VERSION_EXCLUSIONS_MAXIMUM &&
+         (constraint->form != PVF_RANGE || constraint->minimum <= constraint->maximum);
+}
+
 boolean p_version_constraint_check(const ProteusVersionConstraint *constraint, NexusSemanticVersion version) {
   uint32 i;
 

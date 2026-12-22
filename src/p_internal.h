@@ -44,5 +44,25 @@ extern NEXUS_NODISCARD NexusError *p_plugin_signature_message_get(const void *li
                                                                   uint_large metadata_size, const void *signature_data, uint_large signature_size,
                                                                   byte out_message[P_PLUGIN_SIGNATURE_MESSAGE_SIZE]);
 
+/* Summary: TRUE when the constraint is one p_version_constraint_check accepts. */
+extern boolean p_version_constraint_validate(const ProteusVersionConstraint *constraint);
+
 /* Summary: TRUE when the version is acceptable to the constraint. */
 extern boolean p_version_constraint_check(const ProteusVersionConstraint *constraint, NexusSemanticVersion version);
+
+/* One interface use of a plugin, with the declaration it names. */
+typedef struct PPluginContractUse {
+  uint32 direction;
+  uint32 presence;
+
+  ProteusVersionConstraint    constraint;
+  ProteusInterfaceDeclaration declaration;
+} PPluginContractUse;
+
+/* Summary: TRUE when the string is not empty and ends within capacity bytes. */
+extern boolean p_plugin_contract_string_validate(const char *string, uint_large capacity);
+
+/* Summary: read and validate the interface records of an image, without running
+   any of it. On success the caller owns a list of PPluginContractUse in the
+   order of the plugin's tables. */
+extern NEXUS_NODISCARD NexusError *p_plugin_contract_read(PDynamicLibrary *library, NexusDataList **out_uses);

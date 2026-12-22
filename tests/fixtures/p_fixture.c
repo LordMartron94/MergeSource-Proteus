@@ -20,7 +20,8 @@ __attribute__((constructor)) static void p_fixture_construct(void) {
   proteus_toctouc_tests_mark(0, P_FIXTURE_ID);
 }
 
-static NexusError *p_fixture_load(void **out_user_data) {
+static NexusError *p_fixture_load(const ProteusState *state, void **out_user_data) {
+  (void)state;
   *out_user_data = NULL;
   proteus_toctouc_tests_mark(1, P_FIXTURE_ID);
 #ifdef P_FIXTURE_FAIL
@@ -37,4 +38,7 @@ static NexusError *p_fixture_unload(void *user_data) {
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
-PROTEUS_PLUGIN_DEFINE("TOCTOUC fixture", "proteus.test.toctouc", NEXUS_VERSION_PACK(0, 1, 0, 0), p_fixture_load, p_fixture_unload);
+static const ProteusPluginLifecycle p_fixture_lifecycle = {p_fixture_load, p_fixture_unload, NULL, NULL};
+
+PROTEUS_PLUGIN_DEFINE("TOCTOUC fixture", "proteus.test.toctouc", NEXUS_VERSION_PACK(0, 1, 0, 0), PROTEUS_NO_INTERFACES, PROTEUS_NO_INTERFACES,
+                      p_fixture_lifecycle);

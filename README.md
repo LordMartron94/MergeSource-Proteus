@@ -10,6 +10,16 @@ open for subsequent design.
 The public interface is `proteus.h`. See [DESIGN.md](DESIGN.md) for the library
 boundary and dependency responsibilities.
 
+## Contracts
+
+A host and a plugin agree on what they may call through interfaces, each written
+once as a list macro (`PROTEUS_INTERFACE_DEFINE`). The host offers and requires
+them on a loader (`PROTEUS_PROVIDE`, `PROTEUS_REQUIRE`) and binds a loaded
+plugin's table with `PROTEUS_BIND`; a plugin names its own in
+`PROTEUS_PLUGIN_DEFINE`. A missing required interface or an unaccepted version
+is refused before any plugin code runs. Function signatures are not compared
+yet. `proteus.h` and `proteus_plugin_api.h` document each macro.
+
 ## Dependencies and build
 
 On Debian 12, run `sudo apt install build-essential cmake git libssl-dev`.

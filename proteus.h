@@ -93,7 +93,10 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_RESIDENT, 0U, 10U, library, facility)                                                                                            \
   X(PROTEUS_LIBRARY_UNAUTHENTICATED, 0U, 11U, library, facility)                                                                                     \
   X(PROTEUS_LIBRARY_REJECTED_VERSION, 0U, 12U, library, facility)                                                                                    \
-  X(PROTEUS_LIBRARY_DISALLOWED_DEPENDENCY, 0U, 13U, library, facility)
+  X(PROTEUS_LIBRARY_DISALLOWED_DEPENDENCY, 0U, 13U, library, facility)                                                                               \
+  X(PROTEUS_LIBRARY_INVALID_CONTRACT, 0U, 14U, library, facility)                                                                                    \
+  X(PROTEUS_LIBRARY_MISSING_INTERFACE, 0U, 15U, library, facility)                                                                                   \
+  X(PROTEUS_LIBRARY_INCOMPATIBLE_INTERFACE, 0U, 16U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(ProteusError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -341,6 +344,73 @@ Errors:
 */
 extern void proteus_plugin_loader_plugin_constraint_set(PPluginLoader *loader, const char *plugin_identifier,
                                                         const ProteusVersionConstraint *constraint);
+
+/*
+Contracts. The host states what it offers and what it expects before loading;
+a load is refused before any plugin code runs when a required interface is
+missing on either side or its version is not accepted. Interfaces are matched by
+identifier and functions by position: a function one side does not know is NULL,
+and a constraint that accepts another major version asserts that its table
+begins the same way. An optional interface whose version is not accepted counts
+as absent.
+
+The macros are the documented form. A table of another type does not compile:
+pointers to unrelated types cannot be subtracted.
+*/
+#define PROTEUS_PROVIDE(loader, Name, table)                                                                                                         \
+  ((void)NEXUS_SIZEOF((table) - (const Name *)0), proteus_plugin_loader_interface_provide((loader), &proteus_interface_##Name, (table)))
+#define PROTEUS_REQUIRE(loader, Name, constraint, presence)                                                                                          \
+  proteus_plugin_loader_interface_require((loader), &proteus_interface_##Name, (constraint), (presence))
+#define PROTEUS_BIND(loader, plugin, Name, table)                                                                                                    \
+  ((void)NEXUS_SIZEOF((table) - (Name *)0), proteus_plugin_loader_plugin_bind((loader), (plugin), &proteus_interface_##Name, (table)))
+
+/*
+Summary: offer an interface to the plugins loaded from now on.
+Params:
+  loader       borrowed
+  declaration  &proteus_interface_Name; copied
+  table        a Name struct; copied, because later loads are given it
+Errors: NULL arguments or an invalid declaration assert. Offering the same
+  identifier again replaces the earlier offer for later loads.
+Thread-safety: serialize operations on a loader.
+*/
+extern void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration, const void *table);
+
+/*
+Summary: expect the plugins loaded from now on to provide an interface.
+Params:
+  loader       borrowed
+  declaration  &proteus_interface_Name; copied
+  constraint   copied; NULL means compatible with the declaration's version
+  presence     PROTEUS_REQUIRED or PROTEUS_OPTIONAL
+Errors: NULL loader or declaration, an invalid declaration, constraint or
+  presence assert. Requiring the same identifier again replaces the earlier
+  requirement.
+Thread-safety: serialize operations on a loader.
+*/
+extern void proteus_plugin_loader_interface_require(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration,
+                                                    const ProteusVersionConstraint *constraint, uint32 presence);
+
+/*
+Summary: fill a host table with a plugin's functions.
+Params:
+  loader       borrowed
+  plugin       borrowed; loaded
+  declaration  &proteus_interface_Name of a required interface
+  out_table    out; a Name struct the host owns. Zeroed when the plugin does not
+    provide an optional interface, and on failure.
+Returns: MISSING_INTERFACE or INCOMPATIBLE_INTERFACE when a required interface
+  cannot be bound, which only happens to a plugin loaded before the requirement.
+Ownership:
+  Proteus remembers the address until unload or destroy zeroes the table, so it
+  must outlive the plugin. Keep a pointer to it; a copy is not updated.
+Errors:
+  NULL arguments, a foreign or unloaded plugin, or an interface that was never
+  required assert.
+Thread-safety: serialize operations on a loader.
+*/
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_bind(PPluginLoader *loader, PPlugin *plugin,
+                                                                     const ProteusInterfaceDeclaration *declaration, void *out_table);
 
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin);

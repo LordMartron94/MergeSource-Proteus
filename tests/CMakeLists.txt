@@ -172,3 +172,33 @@ add_dependencies(proteus_dependency_tests proteus_dependency_needs proteus_depen
 add_test(NAME proteus_dependency COMMAND proteus_dependency_tests)
 
 endif()
+
+# --- CONTRACTS ---
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+add_executable(proteus_contract_tests p_contract_tests.c)
+target_link_libraries(proteus_contract_tests PRIVATE MergeSource::Options Proteus::Proteus)
+set_target_properties(proteus_contract_tests PROPERTIES ENABLE_EXPORTS ON)
+
+function(proteus_contract_fixture name)
+    add_library(proteus_contract_${name} SHARED fixtures/p_contract.c)
+    target_link_libraries(proteus_contract_${name} PRIVATE MergeSource::Options Proteus::PluginAPI)
+    set_target_properties(proteus_contract_${name} PROPERTIES C_VISIBILITY_PRESET hidden)
+    target_compile_definitions(proteus_contract_${name} PRIVATE ${ARGN})
+    add_dependencies(proteus_contract_tests proteus_contract_${name})
+    string(TOUPPER "${name}" upper)
+    target_compile_definitions(proteus_contract_tests PRIVATE
+        P_CONTRACT_${upper}_PATH="$<TARGET_FILE:proteus_contract_${name}>")
+endfunction()
+
+proteus_contract_fixture(plugin)
+proteus_contract_fixture(newer P_CONTRACT_NEWER=1)
+proteus_contract_fixture(older P_CONTRACT_OLDER=1)
+proteus_contract_fixture(needs_clock P_CONTRACT_NEEDS_CLOCK=1)
+proteus_contract_fixture(wants_clock P_CONTRACT_WANTS_CLOCK=1)
+proteus_contract_fixture(log_major P_CONTRACT_LOG_MAJOR=2)
+proteus_contract_fixture(bad_constraint P_CONTRACT_BAD_CONSTRAINT=1)
+
+add_test(NAME proteus_contract COMMAND proteus_contract_tests)
+
+endif()
