@@ -91,7 +91,8 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_INVALID_SIGNATURE, 0U, 8U, library, facility)                                                                                    \
   X(PROTEUS_LIBRARY_INVALID_SIGNER_KEY, 0U, 9U, library, facility)                                                                                   \
   X(PROTEUS_LIBRARY_RESIDENT, 0U, 10U, library, facility)                                                                                            \
-  X(PROTEUS_LIBRARY_UNAUTHENTICATED, 0U, 11U, library, facility)
+  X(PROTEUS_LIBRARY_UNAUTHENTICATED, 0U, 11U, library, facility)                                                                                     \
+  X(PROTEUS_LIBRARY_REJECTED_VERSION, 0U, 12U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(ProteusError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -301,6 +302,25 @@ extern boolean proteus_plugin_loader_trusted_signer_contains(const PPluginLoader
                                                              const byte           public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
                                                              const char          *plugin_identifier);
 extern void    proteus_plugin_loader_trusted_signers_clear(PPluginLoader *loader);
+
+/*
+Summary: state which versions of one plugin the loader accepts.
+Description:
+  Applies to later loads of that identifier and replaces an earlier constraint
+  for it. A refused load returns REJECTED_VERSION before any plugin code runs.
+  Plugins already loaded keep running. An identifier without a constraint may
+  have any version.
+Params:
+  loader             borrowed
+  plugin_identifier  exact identifier, copied; namespaces are not expanded
+  constraint         copied, because later loads are checked against it
+Errors:
+  NULL arguments, an invalid identifier or form, more than
+  PROTEUS_VERSION_EXCLUSIONS_MAXIMUM exclusions, or a range whose minimum
+  exceeds its maximum, assert.
+*/
+extern void proteus_plugin_loader_plugin_constraint_set(PPluginLoader *loader, const char *plugin_identifier,
+                                                        const ProteusVersionConstraint *constraint);
 
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin);

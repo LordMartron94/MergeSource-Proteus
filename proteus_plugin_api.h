@@ -19,6 +19,48 @@ For software using Proteus, use 'proteus.h' instead.
 #define PROTEUS_PLUGIN_DESCRIPTOR_SYMBOL "proteus_plugin_descriptor"
 
 /* ---------------------------------------------------------------------------- */
+/* VERSIONS                                                                     */
+/* ---------------------------------------------------------------------------- */
+
+/* The only way plugin and interface versions are written. A constant expression. */
+#define PROTEUS_VERSION(major, minor, patch) NEXUS_VERSION_PACK(0, major, minor, patch)
+
+#define PROTEUS_VERSION_EXCLUSIONS_MAXIMUM 8U
+
+typedef enum ProteusVersionForm {
+  PVF_COMPATIBLE = 1, /* at least minimum, with the same major version */
+  PVF_EXACT,          /* minimum only */
+  PVF_MINIMUM,        /* at least minimum */
+  PVF_RANGE           /* from minimum to maximum, both included */
+} ProteusVersionForm;
+
+/*
+Summary: which versions are acceptable. Plain data without pointers.
+Fields:
+  form            a ProteusVersionForm; zero is not a form
+  excluded_count  used entries of excluded, at most PROTEUS_VERSION_EXCLUSIONS_MAXIMUM
+  minimum         the version the form compares with
+  maximum         PVF_RANGE only
+  excluded        versions refused even when the form accepts them
+The macros below are braced constants without exclusions. With exclusions, write
+all the fields:
+  {PVF_MINIMUM, 1, PROTEUS_VERSION(1, 0, 0), 0, {PROTEUS_VERSION(1, 2, 0)}}
+*/
+typedef struct ProteusVersionConstraint {
+  uint32 form;
+  uint32 excluded_count;
+
+  NexusSemanticVersion minimum;
+  NexusSemanticVersion maximum;
+  NexusSemanticVersion excluded[PROTEUS_VERSION_EXCLUSIONS_MAXIMUM];
+} ProteusVersionConstraint;
+
+#define PROTEUS_VERSION_COMPATIBLE(version) {PVF_COMPATIBLE, 0U, (version), 0U, {0U}}
+#define PROTEUS_VERSION_EXACT(version)      {PVF_EXACT, 0U, (version), 0U, {0U}}
+#define PROTEUS_VERSION_MINIMUM(version)    {PVF_MINIMUM, 0U, (version), 0U, {0U}}
+#define PROTEUS_VERSION_RANGE(low, high)    {PVF_RANGE, 0U, (low), (high), {0U}}
+
+/* ---------------------------------------------------------------------------- */
 /* STATIC METADATA                                                              */
 /* ---------------------------------------------------------------------------- */
 

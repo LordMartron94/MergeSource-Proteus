@@ -36,3 +36,6 @@ extern NEXUS_NODISCARD NexusError *p_plugin_signature_record_read(const void *li
 extern NEXUS_NODISCARD NexusError *p_plugin_signature_message_get(const void *library_data, uint64 library_size, const void *metadata_data,
                                                                   uint_large metadata_size, const void *signature_data, uint_large signature_size,
                                                                   byte out_message[P_PLUGIN_SIGNATURE_MESSAGE_SIZE]);
+
+/* Summary: TRUE when the version is acceptable to the constraint. */
+extern boolean p_version_constraint_check(const ProteusVersionConstraint *constraint, NexusSemanticVersion version);
