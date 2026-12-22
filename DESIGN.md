@@ -57,5 +57,5 @@ Future module APIs must make module ownership, borrowed executable references,
 admission failures and replacement outcomes explicit.
 
 Proteus is a shared C library with Nexus and Echo dependencies. Consumers link
-`Proteus::Proteus` in the MergeSource CMake build. File names use the `p_` prefix;
+`Proteus::Proteus` through CMake. File names use the `p_` prefix;
 public functions use `proteus_`.
