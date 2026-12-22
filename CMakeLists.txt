@@ -77,3 +77,8 @@ if(PROTEUS_BUILD_TESTS)
     add_subdirectory(example_plugins/hello_world)
     add_subdirectory(tests)
 endif()
+# --- BENCHMARKS ---
+
+if(TARGET proteus_sign)
+    add_subdirectory(benchmarks)
+endif()
