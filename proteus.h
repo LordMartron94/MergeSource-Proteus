@@ -3,6 +3,9 @@ Summary: Proteus owns dynamic executable module admission, linkage, lifecycle
   and replacement.
 Layer: above Nexus and Echo. Hosts include this header; plugins include
   proteus_plugin_api.h instead.
+Errors:
+  "asserts" in this file means a Nexus precondition: it halts a Debug build and
+  is compiled out of a Release build, where the misuse is undefined behaviour.
 See: DESIGN.md, docs/host-guide.md, docs/threat-model.md,
   docs/adr/0001-immutable-admission-image,
   docs/adr/0002-authenticate-by-default-confine-on-request,

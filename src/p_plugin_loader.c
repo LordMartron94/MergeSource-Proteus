@@ -949,13 +949,16 @@ static uint_large p_plugin_table_size_get(uint32 function_count) {
 /* Summary: assert a host's declaration and give the schema behind it. */
 static PPluginSchema p_plugin_declaration_check(const ProteusInterfaceDeclaration *declaration) {
   PPluginSchema schema;
+  boolean       schema_read;
 
   NEXUS_PROGRAM_PRECONDITION(declaration != NULL, "declaration must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(declaration->function_count <= PROTEUS_INTERFACE_FUNCTIONS_MAXIMUM &&
                                  p_plugin_contract_string_validate(declaration->identifier, NEXUS_SIZEOF(declaration->identifier)),
                              "Invalid interface declaration.");
-  NEXUS_PROGRAM_PRECONDITION(p_plugin_schema_read(declaration, declaration->record_size, declaration->function_count, &schema),
-                             "Invalid interface schema.");
+  /* Read outside the assertion, which release builds compile away. */
+  schema_read = p_plugin_schema_read(declaration, declaration->record_size, declaration->function_count, &schema);
+  NEXUS_PROGRAM_PRECONDITION(schema_read, "Invalid interface schema.");
+  (void)schema_read;
 
   return schema;
 }

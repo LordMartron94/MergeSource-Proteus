@@ -33,7 +33,8 @@ sees it.
   position.
 - A replacement ends with the old plugin working or the new one; the exception
   is an old plugin that cannot resume, which is marked failed.
-- Misuse by the host asserts. A bad plugin file is refused with an error.
+- Misuse by the host asserts in Debug builds and is unchecked in Release. A bad
+  plugin file is refused with an error in both.
 
 A load runs in this order: capture, ELF structure, metadata and ABI version,
 authentication, version constraint, successor rules (replacement only),

@@ -122,8 +122,10 @@ while (error->code == GLOBAL_NEXUS_ERROR_FORWARD && error->contained_error != NU
 
 `nexus_program_errors_error_print` renders the whole chain of causes.
 
-Misuse of the API, such as binding an interface you never required, stops the
-program with an assertion instead of returning an error.
+Misuse of the API, such as binding an interface you never required, is a
+programmer error. Debug builds stop with an assertion. **Release builds do not
+check these**, and the behaviour is then undefined, so run your tests against a
+Debug build. Nexus sets this by CMake build type.
 
 ## Replacement
 
