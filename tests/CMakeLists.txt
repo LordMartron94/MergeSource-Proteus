@@ -123,6 +123,22 @@ add_test(NAME proteus_trust COMMAND proteus_trust_tests)
 
 endif()
 
+# --- VERSION CONSTRAINTS ---
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+add_library(proteus_version_fixture SHARED fixtures/p_version.c)
+target_link_libraries(proteus_version_fixture PRIVATE MergeSource::Options Proteus::PluginAPI)
+set_target_properties(proteus_version_fixture PROPERTIES C_VISIBILITY_PRESET hidden)
+
+add_executable(proteus_version_tests p_version_tests.c)
+target_link_libraries(proteus_version_tests PRIVATE MergeSource::Options Proteus::Proteus)
+target_compile_definitions(proteus_version_tests PRIVATE P_VERSION_PLUGIN_PATH="$<TARGET_FILE:proteus_version_fixture>")
+set_target_properties(proteus_version_tests PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(proteus_version_tests proteus_version_fixture)
+add_test(NAME proteus_version COMMAND proteus_version_tests)
+
+endif()
+
 # --- DEPENDENCIES ---
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

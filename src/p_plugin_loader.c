@@ -16,7 +16,8 @@ struct PPluginLoader {
 
   NexusDataHashMap *trusted_plugin_signers; /* Identifier + public key -> presence. */
 
-  NexusDataList *allowed_dependencies; /* Owned name strings, stored as pointers. */
+  NexusDataList    *allowed_dependencies; /* Owned name strings, stored as pointers. */
+  NexusDataHashMap *plugin_constraints;   /* Identifier -> ProteusVersionConstraint. */
 
   uint_large plugin_count;
 
@@ -151,6 +152,54 @@ static void p_plugin_loader_rollback(PPluginLoader *loader, PPlugin *plugin) {
   }
 
   nexus_memory_deallocate(plugin);
+}
+
+/* ---------------------------------------------------------------------------- */
+/* VERSION CONSTRAINTS                                                          */
+/* ---------------------------------------------------------------------------- */
+
+/* A plugin identifier, zero-padded to a fixed width. */
+typedef char PPluginIdentifierKey[PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U];
+
+static void p_plugin_identifier_key_create(const char *plugin_identifier, PPluginIdentifierKey out_key) {
+  NEXUS_PROGRAM_PRECONDITION(p_plugin_string_validate(plugin_identifier, NEXUS_SIZEOF(PPluginIdentifierKey)), "Invalid plugin identifier.");
+
+  nexus_memory_bytes_clear(out_key, NEXUS_SIZEOF(PPluginIdentifierKey));
+  nexus_memory_bytes_copy(plugin_identifier, out_key, nexus_strings_string_length_get(plugin_identifier));
+}
+
+void proteus_plugin_loader_plugin_constraint_set(PPluginLoader *loader, const char *plugin_identifier, const ProteusVersionConstraint *constraint) {
+  PPluginIdentifierKey key;
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL && plugin_identifier != NULL && constraint != NULL, "Invalid version constraint arguments.");
+  NEXUS_PROGRAM_PRECONDITION(constraint->form >= PVF_COMPATIBLE && constraint->form <= PVF_RANGE, "Unknown version constraint form.");
+  NEXUS_PROGRAM_PRECONDITION(constraint->excluded_count <= PROTEUS_VERSION_EXCLUSIONS_MAXIMUM, "Too many excluded versions.");
+  NEXUS_PROGRAM_PRECONDITION(constraint->form != PVF_RANGE || constraint->minimum <= constraint->maximum, "Empty version range.");
+
+  p_plugin_identifier_key_create(plugin_identifier, key);
+  nexus_data_hashmap_put(loader->plugin_constraints, key, constraint);
+
+  echo_info(loader->runtime->log_context, "set the version constraint of plugin '%s'", plugin_identifier);
+}
+
+/* Summary: refuse a plugin version that the constraint of its identifier excludes. */
+static NexusError *p_plugin_loader_plugin_version_check(const PPluginLoader *loader, const PPlugin *plugin) {
+  PPluginIdentifierKey     key;
+  ProteusVersionConstraint constraint;
+  char                     version_string[64];
+
+  p_plugin_identifier_key_create(plugin->metadata.plugin_identifier, key);
+
+  if (!nexus_data_hashmap_get_copy(loader->plugin_constraints, key, &constraint) ||
+      p_version_constraint_check(&constraint, plugin->metadata.plugin_version)) {
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  nexus_version_format(plugin->metadata.plugin_version, version_string, NEXUS_SIZEOF(version_string));
+
+  return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_REJECTED_VERSION,
+                                     "plugin '%s@%s' is refused: the version constraint set on the loader excludes it",
+                                     plugin->metadata.plugin_identifier, version_string);
 }
 
 /* ---------------------------------------------------------------------------- */
@@ -594,6 +643,7 @@ PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoad
   loader->trusted_plugin_hashes  = NULL;
   loader->trusted_plugin_signers = NULL;
   loader->allowed_dependencies   = nexus_data_list_create(NEXUS_EFFECTIVE_POINTER_SIZE_BYTES, 4U);
+  loader->plugin_constraints     = NULL;
 
   nexus_data_hashmap_config_initialize(&hashmap_cfg, NEXUS_SIZEOF(PPluginTrustedHashKey), NEXUS_SIZEOF(NexusDataList *));
 
@@ -609,6 +659,16 @@ PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoad
   error = nexus_data_hashmap_create(&hashmap_cfg, &loader->trusted_plugin_signers);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    nexus_data_hashmap_destroy(loader->trusted_plugin_hashes);
+    nexus_memory_deallocate(loader);
+    NEXUS_PROGRAM_PANIC_ERROR(error);
+  }
+
+  nexus_data_hashmap_config_initialize(&hashmap_cfg, NEXUS_SIZEOF(PPluginIdentifierKey), NEXUS_SIZEOF(ProteusVersionConstraint));
+  error = nexus_data_hashmap_create(&hashmap_cfg, &loader->plugin_constraints);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    nexus_data_hashmap_destroy(loader->trusted_plugin_signers);
     nexus_data_hashmap_destroy(loader->trusted_plugin_hashes);
     nexus_memory_deallocate(loader);
     NEXUS_PROGRAM_PANIC_ERROR(error);
@@ -657,6 +717,7 @@ void proteus_plugin_loader_destroy(PPluginLoader *loader) {
   p_plugin_trusted_hashes_clear_internal(loader);
   nexus_data_hashmap_destroy(loader->trusted_plugin_hashes);
   nexus_data_hashmap_destroy(loader->trusted_plugin_signers);
+  nexus_data_hashmap_destroy(loader->plugin_constraints);
 
   echo_debug(loader->runtime->log_context, "destroyed plugin loader");
 
@@ -951,6 +1012,14 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   /* --- AUTHENTICATION --- */
 
   error = p_plugin_loader_plugin_authenticate(loader, plugin, metadata_data, metadata_size);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto failure;
+  }
+
+  /* --- VERSION CONSTRAINT --- */
+
+  error = p_plugin_loader_plugin_version_check(loader, plugin);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto failure;
