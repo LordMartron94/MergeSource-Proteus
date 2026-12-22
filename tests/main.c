@@ -10,6 +10,22 @@ static void p_test_error_check(NexusError *error) {
   }
 }
 
+static NexusError *p_test_file_hash_get(const NexusPath *path, byte out_digest[NEXUS_HASH_SHA256_SIZE]) {
+  NexusFileHandle *file;
+  void            *data;
+  uint_large       size;
+  uint_large       mapped_size;
+
+  p_test_error_check(nexus_filesystem_file_open(path, NFM_READ_BINARY, &file));
+  p_test_error_check(nexus_filesystem_file_size_get(file, &size));
+  p_test_error_check(nexus_memory_map(file, size, NMP_READ, NMS_PRIVATE, &data, &mapped_size));
+  p_test_error_check(nexus_hash_sha256(data, size, out_digest));
+  p_test_error_check(nexus_memory_unmap(data, mapped_size));
+  p_test_error_check(nexus_filesystem_file_close(file));
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
 int main(int argc, char **argv) {
   EchoRuntime *echo;
   EchoSink    *sink;
@@ -22,6 +38,7 @@ int main(int argc, char **argv) {
 
   ProteusPluginMetadata metadata;
   NexusPath             path;
+  byte                  digest[NEXUS_HASH_SHA256_SIZE];
 
   char hash_string[NEXUS_HASH_HEX_BUFFER_SIZE(NEXUS_HASH_SHA256_SIZE)];
 
@@ -40,13 +57,11 @@ int main(int argc, char **argv) {
 
   nexus_memory_object_clear(config);
 
-  config.structural_validation.strict_mode   = TRUE;
-  config.structural_validation.pedantic_mode = TRUE;
+  config.strict_mode   = TRUE;
+  config.pedantic_mode = TRUE;
 
-  config.security_policy.require_integrity_hash = TRUE;
-  config.security_policy.require_trusted_hash   = TRUE;
-  config.security_policy.require_signature      = TRUE;
-  config.security_policy.require_trusted_signer = TRUE;
+  config.security_policy.require_trusted_hash = TRUE;
+  config.security_policy.require_signature    = TRUE;
 
   loader = proteus_plugin_loader_create(runtime, config);
 
@@ -59,6 +74,7 @@ int main(int argc, char **argv) {
     byte                   seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = PROTEUS_TEST_SEED_TEXT;
     byte                   public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
 
+    p_test_error_check(p_test_file_hash_get(&reference_path, digest));
     p_test_error_check(proteus_dynamic_library_create(runtime, &reference_path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &reference));
     p_test_error_check(proteus_dynamic_library_symbol_inspect(reference, PROTEUS_PLUGIN_METADATA_SYMBOL, &data, &size));
     NEXUS_PROGRAM_PRECONDITION(size == NEXUS_SIZEOF(metadata), "reference metadata size");
@@ -76,7 +92,7 @@ int main(int argc, char **argv) {
       byte      wrong_hash[NEXUS_HASH_SHA256_SIZE];
       NexusPath candidate = nexus_filesystem_path_create(PROTEUS_TEST_PLUGIN_PATH);
 
-      nexus_memory_bytes_copy(metadata.sha256_hash_integrity, wrong_hash, NEXUS_SIZEOF(wrong_hash));
+      nexus_memory_bytes_copy(digest, wrong_hash, NEXUS_SIZEOF(wrong_hash));
       wrong_hash[0] = (byte)(wrong_hash[0] + 1U);
       proteus_plugin_loader_trusted_hash_add(loader, wrong_hash, metadata.plugin_identifier, metadata.plugin_version);
 
@@ -86,7 +102,7 @@ int main(int argc, char **argv) {
                                  "wrong digest must be registered");
     }
 
-    proteus_plugin_loader_trusted_hash_add(loader, metadata.sha256_hash_integrity, metadata.plugin_identifier, metadata.plugin_version);
+    proteus_plugin_loader_trusted_hash_add(loader, digest, metadata.plugin_identifier, metadata.plugin_version);
     p_test_error_check(proteus_dynamic_library_destroy(reference));
   }
 
@@ -100,7 +116,7 @@ int main(int argc, char **argv) {
 
   metadata = proteus_plugin_loader_plugin_metadata_get(loader, plugin);
 
-  nexus_hash_digest_format(metadata.sha256_hash_integrity, NEXUS_HASH_SHA256_SIZE, hash_string, NEXUS_SIZEOF(hash_string));
+  nexus_hash_digest_format(digest, NEXUS_HASH_SHA256_SIZE, hash_string, NEXUS_SIZEOF(hash_string));
 
   p_test_error_check(nexus_stdio_stdout_write_formatted("Plugin name: %s\n"
                                                         "Plugin identifier: %s\n"

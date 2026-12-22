@@ -108,6 +108,7 @@ int main(int argc, char **argv) {
   ProteusPluginSignature     signature;
   byte                       seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = PROTEUS_TEST_SEED_TEXT;
   byte                       public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
+  byte                       digest[NEXUS_HASH_SHA256_SIZE];
   uint32                     before = 0;
   uint32                     after  = 0;
   uint32                     i;
@@ -139,15 +140,15 @@ int main(int argc, char **argv) {
   nexus_memory_bytes_copy(signature_data, &signature, sizeof(signature));
   p_toctouc_error_check(nexus_signature_ed25519_public_key_get(seed, public_key));
   P_TOCTOUC_CHECK(nexus_memory_bytes_equal(signature.public_key, public_key, sizeof(public_key)));
+  p_dynamic_library_mapped_data_get(trusted, &mapped_data, &mapped_size);
+  p_toctouc_error_check(nexus_hash_sha256(mapped_data, (uint_large)mapped_size, digest));
   p_toctouc_error_check(proteus_dynamic_library_destroy(trusted));
   P_TOCTOUC_CHECK(p_toctouc_markers[0][1] == 0 && p_toctouc_markers[0][2] == 0);
-  configuration.structural_validation.strict_mode      = TRUE;
-  configuration.security_policy.require_integrity_hash = TRUE;
-  configuration.security_policy.require_trusted_hash   = TRUE;
-  configuration.security_policy.require_signature      = TRUE;
-  configuration.security_policy.require_trusted_signer = TRUE;
-  loader                                               = proteus_plugin_loader_create(runtime, configuration);
-  proteus_plugin_loader_trusted_hash_add(loader, metadata.sha256_hash_integrity, metadata.plugin_identifier, metadata.plugin_version);
+  configuration.strict_mode                          = TRUE;
+  configuration.security_policy.require_trusted_hash = TRUE;
+  configuration.security_policy.require_signature    = TRUE;
+  loader                                             = proteus_plugin_loader_create(runtime, configuration);
+  proteus_plugin_loader_trusted_hash_add(loader, digest, metadata.plugin_identifier, metadata.plugin_version);
   proteus_plugin_loader_trusted_signer_add(loader, public_key, metadata.plugin_identifier);
   p_toctouc_error_check(nexus_filesystem_directory_visit(&descriptor_directory, p_toctouc_descriptor_count, &before));
 
@@ -196,7 +197,7 @@ int main(int argc, char **argv) {
     proteus_plugin_loader_destroy(loader);
     configuration.security_policy.allow_noexec_source = TRUE;
     loader                                            = proteus_plugin_loader_create(runtime, configuration);
-    proteus_plugin_loader_trusted_hash_add(loader, metadata.sha256_hash_integrity, metadata.plugin_identifier, metadata.plugin_version);
+    proteus_plugin_loader_trusted_hash_add(loader, digest, metadata.plugin_identifier, metadata.plugin_version);
     proteus_plugin_loader_trusted_signer_add(loader, public_key, metadata.plugin_identifier);
 
     /* The fault stays armed because the mount is never queried. */
@@ -376,10 +377,10 @@ int main(int argc, char **argv) {
         p_toctouc_error_check(proteus_dynamic_library_destroy(library));
       }
     } else {
-      rejected = nexus_strings_string_equals(mode, "reject") || nexus_strings_string_equals(mode, "invalid") ||
-                 nexus_strings_string_equals(mode, "signature") || nexus_strings_string_equals(mode, "load") ||
-                 nexus_strings_string_equals(mode, "origin") || nexus_strings_string_equals(mode, "callback") ||
-                 nexus_strings_string_equals(mode, "callback-close");
+      rejected          = nexus_strings_string_equals(mode, "reject") || nexus_strings_string_equals(mode, "invalid") ||
+                          nexus_strings_string_equals(mode, "signature") || nexus_strings_string_equals(mode, "load") ||
+                          nexus_strings_string_equals(mode, "origin") || nexus_strings_string_equals(mode, "callback") ||
+                          nexus_strings_string_equals(mode, "callback-close");
       p_toctouc_barrier = nexus_strings_string_equals(mode, "rename") || nexus_strings_string_equals(mode, "symlink") ||
                           nexus_strings_string_equals(mode, "overwrite") || nexus_strings_string_equals(mode, "hardlink") ||
                           nexus_strings_string_equals(mode, "truncate") || nexus_strings_string_equals(mode, "grow") ||

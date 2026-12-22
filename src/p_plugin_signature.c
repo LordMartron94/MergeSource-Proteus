@@ -102,13 +102,11 @@ NexusError *p_plugin_signature_message_get(const void *library_data, uint64 libr
   static const byte     zeros[NEXUS_SIGNATURE_ED25519_SIZE] = {0};
   PPluginSignatureRange metadata_range;
   PPluginSignatureRange signature_range;
-  PPluginSignatureRange ranges[2];
-  PPluginSignatureRange temporary;
   NexusHashContext     *context;
   NexusError           *error;
-  const byte           *data   = (const byte *)library_data;
-  uint64                cursor = 0;
-  uint_large            i;
+  const byte           *data = (const byte *)library_data;
+  uint64                signature_offset;
+  uint64                suffix_offset;
   byte                  digest[NEXUS_HASH_SHA256_SIZE];
 
   NEXUS_PROGRAM_PRECONDITION_ALWAYS(out_message != NULL, "Signature message output is required.");
@@ -119,18 +117,9 @@ NexusError *p_plugin_signature_message_get(const void *library_data, uint64 libr
     return NEXUS_PROGRAM_ERRORS_FORWARD(error);
   }
 
-  /* Only the two payload fields are excluded; their locations and all header
-     fields, including the public key, are covered by the signed digest. */
-  ranges[0].offset = metadata_range.offset + NEXUS_OFFSETOF(ProteusPluginMetadata, sha256_hash_integrity);
-  ranges[0].size   = NEXUS_HASH_SHA256_SIZE;
-  ranges[1].offset = signature_range.offset + NEXUS_OFFSETOF(ProteusPluginSignature, signature);
-  ranges[1].size   = NEXUS_SIGNATURE_ED25519_SIZE;
-
-  if (ranges[1].offset < ranges[0].offset) {
-    temporary = ranges[0];
-    ranges[0] = ranges[1];
-    ranges[1] = temporary;
-  }
+  /* Only the signature itself is excluded; its location and all header fields,
+     including the public key, are covered by the signed digest. */
+  signature_offset = signature_range.offset + NEXUS_OFFSETOF(ProteusPluginSignature, signature);
 
   error = nexus_hash_context_create(NHA_SHA256, &context);
 
@@ -138,23 +127,20 @@ NexusError *p_plugin_signature_message_get(const void *library_data, uint64 libr
     return NEXUS_PROGRAM_ERRORS_FORWARD(error);
   }
 
-  for (i = 0; i < 2; i++) {
-    error = nexus_hash_context_update(context, data + cursor, (uint_large)(ranges[i].offset - cursor));
+  error = nexus_hash_context_update(context, data, (uint_large)signature_offset);
 
-    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-      goto cleanup;
-    }
-
-    error = nexus_hash_context_update(context, zeros, (uint_large)ranges[i].size);
-
-    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-      goto cleanup;
-    }
-
-    cursor = ranges[i].offset + ranges[i].size;
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto cleanup;
   }
 
-  error = nexus_hash_context_update(context, data + cursor, (uint_large)(library_size - cursor));
+  error = nexus_hash_context_update(context, zeros, NEXUS_SIGNATURE_ED25519_SIZE);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto cleanup;
+  }
+
+  suffix_offset = signature_offset + NEXUS_SIGNATURE_ED25519_SIZE;
+  error         = nexus_hash_context_update(context, data + suffix_offset, (uint_large)(library_size - suffix_offset));
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto cleanup;

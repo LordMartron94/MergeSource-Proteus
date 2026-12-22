@@ -90,9 +90,10 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_INVALID_TRUSTED_HASH, 0U, 7U, library, facility)                                                                                 \
   X(PROTEUS_LIBRARY_INVALID_SIGNATURE, 0U, 8U, library, facility)                                                                                    \
   X(PROTEUS_LIBRARY_INVALID_SIGNER_KEY, 0U, 9U, library, facility)                                                                                   \
-  X(PROTEUS_LIBRARY_RESIDENT, 0U, 10U, library, facility)
+  X(PROTEUS_LIBRARY_RESIDENT, 0U, 10U, library, facility)                                                                                            \
+  X(PROTEUS_LIBRARY_UNAUTHENTICATED, 0U, 11U, library, facility)
 
-NEXUS_ERROR_FACILITY_DEFINE(NoesisLaurenError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
+NEXUS_ERROR_FACILITY_DEFINE(ProteusError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
 typedef struct PDynamicLibrary PDynamicLibrary;
 
@@ -211,27 +212,46 @@ The below API is significantly safer to use and internally uses the low-level wr
 
 typedef struct PPluginLoader PPluginLoader;
 
+/*
+Summary: admission policy of a plugin loader. Zeroed is the secure default.
+Description:
+  By default a load needs a signature from a trusted signer, or a trusted hash
+  registered for the plugin identifier and version. Either one admits.
+  A signature that is present but does not verify is always refused.
+Fields:
+  strict_mode    in addition to the ABI version check, also validates sizes
+  pedantic_mode  every possible check; implies strict_mode and require_signature
+  security_policy.allow_unauthenticated  admits plugins with neither form; the
+    require_ flags still demand their form. Combining it with pedantic_mode is
+    a programmer error.
+  security_policy.require_signature     demands a trusted signer's signature
+  security_policy.require_trusted_hash  demands a trusted hash
+  security_policy.allow_noexec_source   FALSE refuses files on noexec mounts
+  maximum_image_size  bytes; 0 selects PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM
+*/
 typedef struct PPluginLoaderConfiguration {
-  struct {
-    boolean strict_mode;   /* in strict_mode, in addition to the ABI version check, also validates the size. */
-    boolean pedantic_mode; /* in pedantic_mode does every possible check */
-  } structural_validation;
+  boolean strict_mode;
+  boolean pedantic_mode;
 
   struct {
-    boolean
-        require_integrity_hash; /* If required it needs an integrity hash supplied for the plugin, otherwise it only checks if the supplied hash is non-0. */
-
-    boolean require_trusted_hash;
+    boolean allow_unauthenticated;
     boolean require_signature;
-    boolean require_trusted_signer;
-    boolean allow_noexec_source; /* FALSE refuses plugin files on noexec mounts. */
+    boolean require_trusted_hash;
+    boolean allow_noexec_source;
   } security_policy;
 
-  uint_large maximum_image_size; /* Bytes; 0 selects PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM. */
+  uint_large maximum_image_size;
 } PPluginLoaderConfiguration;
 
 typedef struct PPlugin PPlugin;
 
+/*
+Summary: create a loader with the given admission policy.
+Params: runtime  borrowed; must outlive the loader
+Returns: the owned loader; release with proteus_plugin_loader_destroy.
+Errors:
+  NULL runtime, or pedantic_mode together with allow_unauthenticated, asserts.
+*/
 extern PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoaderConfiguration configuration);
 /*
 Summary: release a loader and retry any pending plugin cleanup.
@@ -262,6 +282,14 @@ extern uint_large proteus_plugin_loader_trusted_hash_count_get(const PPluginLoad
 extern uint_large proteus_plugin_loader_trusted_hashes_remove(PPluginLoader *loader, const char *plugin_identifier,
                                                               NexusSemanticVersion plugin_version);
 extern void       proteus_plugin_loader_trusted_hashes_clear(PPluginLoader *loader);
+
+/*
+A trusted hash is the SHA-256 of the exact plugin file.
+
+A signer's plugin_identifier is either exact or a namespace ending in ".*":
+"com.acme.*" covers identifiers beginning "com.acme.", and not "com.acme".
+remove and contains act on the registration as written, without expanding it.
+*/
 
 extern void proteus_plugin_loader_trusted_signer_add(PPluginLoader *loader, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
                                                      const char *plugin_identifier);

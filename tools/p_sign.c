@@ -110,7 +110,6 @@ static NexusError *p_sign_plugin(const NexusPath *path, const byte private_key[N
   boolean                      valid;
   byte                         message[P_PLUGIN_SIGNATURE_MESSAGE_SIZE];
   byte                         digest[NEXUS_HASH_SHA256_SIZE];
-  uint64                       hash_offset;
   uint64                       signature_offset;
 
   error = nexus_filesystem_file_open(path, NFM_READ_BINARY_PLUS, &file);
@@ -158,7 +157,7 @@ static NexusError *p_sign_plugin(const NexusPath *path, const byte private_key[N
 
   if (metadata.metadata_version != PROTEUS_METADATA_VERSION || metadata.metadata_size != metadata_size ||
       metadata.proteus_abi_version != PROTEUS_ABI_VERSION) {
-    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY, "Signing requires compatible v2 plugin metadata.");
+    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY, "Signing requires compatible plugin metadata.");
     goto cleanup;
   }
 
@@ -211,9 +210,8 @@ static NexusError *p_sign_plugin(const NexusPath *path, const byte private_key[N
 
   nexus_memory_bytes_copy(&record, (byte *)staged + signature_offset, sizeof(record));
 
-  /* The ordinary seal includes the actual signature bytes. It is calculated
-     LAST, preserving the established trusted-hash definition. */
-  error = p_plugin_loader_plugin_integrity_hash_get(staged, staged_size, metadata_data, metadata_size, digest, &hash_offset);
+  /* The trusted hash covers the finished file, signature included. */
+  error = nexus_hash_sha256(staged, staged_size, digest);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto cleanup;
@@ -226,7 +224,6 @@ static NexusError *p_sign_plugin(const NexusPath *path, const byte private_key[N
   }
 
   nexus_memory_bytes_copy_untraced(&record, (byte *)destination + signature_offset, sizeof(record));
-  nexus_memory_bytes_copy_untraced(digest, (byte *)destination + hash_offset, sizeof(digest));
 
   if (fsync(nexus_filesystem_file_descriptor_get(file)) != 0) {
     error = NEXUS_PROGRAM_ERROR_FROM_ERRNO("Synchronizing signed plugin");

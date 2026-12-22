@@ -89,3 +89,36 @@ add_test(NAME proteus_toctouc COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_S
 set_tests_properties(proteus_toctouc PROPERTIES TIMEOUT 180)
 
 endif()
+
+
+# --- TRUST ---
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET proteus_sign)
+foreach(variant IN ITEMS unsigned signed namespace_root)
+    add_library(proteus_trust_${variant} SHARED fixtures/p_trust.c)
+    target_link_libraries(proteus_trust_${variant} PRIVATE MergeSource::Options Proteus::PluginAPI)
+    set_target_properties(proteus_trust_${variant} PROPERTIES C_VISIBILITY_PRESET hidden)
+    if(variant STREQUAL "namespace_root")
+        target_compile_definitions(proteus_trust_${variant} PRIVATE P_TRUST_IDENTIFIER="com.acme")
+    else()
+        target_compile_definitions(proteus_trust_${variant} PRIVATE P_TRUST_IDENTIFIER="com.acme.x")
+    endif()
+    if(NOT variant STREQUAL "unsigned")
+        add_dependencies(proteus_trust_${variant} proteus_sign)
+        add_custom_command(TARGET proteus_trust_${variant} POST_BUILD
+            COMMAND "$<TARGET_FILE:proteus_sign>" "$<TARGET_FILE:proteus_trust_${variant}>" "${PROTEUS_TEST_SEED}"
+            VERBATIM)
+    endif()
+endforeach()
+
+add_executable(proteus_trust_tests p_trust_tests.c)
+target_link_libraries(proteus_trust_tests PRIVATE MergeSource::Options Proteus::Proteus)
+target_compile_definitions(proteus_trust_tests PRIVATE
+    PROTEUS_TEST_SEED_TEXT="${PROTEUS_TEST_SEED_TEXT}"
+    P_TRUST_UNSIGNED_PATH="$<TARGET_FILE:proteus_trust_unsigned>"
+    P_TRUST_SIGNED_PATH="$<TARGET_FILE:proteus_trust_signed>"
+    P_TRUST_NAMESPACE_ROOT_PATH="$<TARGET_FILE:proteus_trust_namespace_root>")
+add_dependencies(proteus_trust_tests proteus_trust_unsigned proteus_trust_signed proteus_trust_namespace_root)
+add_test(NAME proteus_trust COMMAND proteus_trust_tests)
+
+endif()

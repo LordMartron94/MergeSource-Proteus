@@ -70,8 +70,8 @@ The native loader matches that name against resident objects first, so a load is
 refused when a resident image already uses it.
 The original pathname is diagnostic information after capture.
 
-The signing and sealing tools pass no executable binding to the internal ELF
-inspector. They can inspect their staged writable bytes but cannot load them
+The signing tool passes no executable binding to the internal ELF
+inspector. It can inspect its staged writable bytes but cannot load them
 through that inspector. No production test hooks or plugin ABI changes are
 introduced.
 

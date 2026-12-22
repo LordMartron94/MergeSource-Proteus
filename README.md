@@ -57,20 +57,24 @@ caller-owned `EchoRuntime`, then destroy Proteus before destroying Echo.
 - Structural Validation
 - Trusted Identities (TODO: delegate to new library)
 - Source verification
-	- The hash mechanism does not ultimately prevent malicious code from executing if the plugin-author wrote it, however, it does prevent malicious code being injected in the binary without altering the hash.
+	- Authentication does not ultimately prevent malicious code from executing if the plugin-author wrote it, however, it does prevent malicious code being injected in the binary without breaking the signature or the trusted hash.
 - Potential "complete" plugin runtime isolation 
 	- Configurable per-plugin so clients can choose to load trusted plugins in the same runtime and isolate others
 
 ## Executable snapshots on Linux
 
 Creating a dynamic library captures the candidate into a sealed executable
-snapshot before inspecting ELF data. Metadata, integrity hashes, signatures and
+snapshot before inspecting ELF data. Metadata, trusted hashes, signatures and
 native loading use that same snapshot. The source path is retained for
 diagnostics; loading never reopens it. This closes both pathname substitution
 and in-place mutation races between admission and execution.
 
-This mechanism does not authenticate a plugin by itself. Configure the plugin
-loader's hash and signature policies for the required trust boundary. Capture
+This mechanism does not authenticate a plugin by itself. The plugin loader does:
+a zeroed configuration refuses a plugin that has neither a signature from a
+trusted signer nor a trusted hash. A signer is registered for one identifier or
+a namespace such as `com.acme.*`. A trusted hash is the SHA-256 of the exact
+plugin file. `security_policy.allow_unauthenticated` turns the requirement off,
+for development builds. Capture
 can observe a mixture of concurrent source writes; admission validates the
 resulting frozen bytes. The kernel, native loader, host configuration and
 native dependencies remain trusted.
