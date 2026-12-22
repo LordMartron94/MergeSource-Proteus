@@ -17,7 +17,7 @@ _Avoid_: Module, extension
 
 **Dynamic library**:
 The platform's native loadable code, with no identity or contract of its own.
-_Avoid_: Library (which names a kind of repository in the workspace)
+_Avoid_: Library (which suggests an API to link against)
 
 **Image**:
 The frozen bytes of a candidate, which are both what is checked and what runs.

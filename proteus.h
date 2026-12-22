@@ -1,8 +1,13 @@
 /*
 Summary: Proteus owns dynamic executable module admission, linkage, lifecycle
   and replacement.
-Layer: executable module management above Nexus and Echo.
-See: DESIGN.md
+Layer: above Nexus and Echo. Hosts include this header; plugins include
+  proteus_plugin_api.h instead.
+See: DESIGN.md, docs/host-guide.md, docs/threat-model.md,
+  docs/adr/0001-immutable-admission-image,
+  docs/adr/0002-authenticate-by-default-confine-on-request,
+  docs/adr/0003-interfaces-are-macro-lists-checked-before-execution,
+  docs/adr/0004-replacement-suspends-the-old-plugin
 */
 #pragma once
 
@@ -10,12 +15,6 @@ See: DESIGN.md
 #include <echo.h>
 
 #include "proteus_plugin_api.h"
-
-/*
-This header file is intended for applications using Proteus to load plugins.
-
-For plugins developed for such software, use 'proteus_plugin_api.h' instead.
-*/
 
 /* ---------------------------------------------------------------------------- */
 /* RUNTIME                                                                      */
@@ -80,6 +79,14 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
 #define PROTEUS_ERROR_LIBRARY_IDENTIFIER        NEXUS_PROGRAM_ERROR_LIBRARY_IDENTIFIER_CREATE('P', 'R', 'T', 'S')
 #define PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER NEXUS_PROGRAM_ERROR_FACILITY_IDENTIFIER_CREATE('L', 'I', 'B', 'R')
 
+/*
+Summary: ProteusError, the codes Proteus returns, as GLOBAL_PROTEUS_LIBRARY_*.
+Description:
+  A failure passed up from a lower layer is headed by one or more
+  GLOBAL_NEXUS_ERROR_FORWARD markers. Follow contained_error while the code is
+  that marker to reach the code that says what happened. Some failures are not
+  Proteus's own: capturing a file can fail with a Nexus code.
+*/
 #define PROTEUS_LIBRARY_ERROR_LIST(X, library, facility)                                                                                             \
   X(PROTEUS_LIBRARY_UNRECOGNIZED_FORMAT, 0U, 1U, library, facility)                                                                                  \
   X(PROTEUS_LIBRARY_INVALID_PATH, 0U, 2U, library, facility)                                                                                         \
@@ -104,13 +111,23 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
 
 NEXUS_ERROR_FACILITY_DEFINE(ProteusError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
+/*
+Summary: PDynamicLibrary, one captured image and its native loader state.
+Description:
+  The low-level layer under the plugin loader. It performs no authentication
+  and knows nothing of plugins, interfaces or dependencies.
+Ownership: from proteus_dynamic_library_create; release with
+  proteus_dynamic_library_destroy.
+Thread-safety: serialize operations on one image.
+*/
 typedef struct PDynamicLibrary PDynamicLibrary;
 
-/* Image size limit that the plugin loader applies when none is configured. */
+/* Summary: the image size limit of a loader that sets none, in bytes. */
 #define PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM ((uint_large)256U * 1024U * 1024U)
 
 /*
-Summary: capture and inspect one immutable executable image.
+Summary: proteus_dynamic_library_create captures and inspects one immutable
+  executable image.
 Description:
   On Linux, creates a sealed Nexus executable snapshot before ELF inspection.
   Every later inspection and native load uses that same snapshot; path is
@@ -140,7 +157,8 @@ See: docs/adr/0001-immutable-admission-image
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusPath *path, uint_large maximum_size,
                                                                   boolean allow_noexec_source, PDynamicLibrary **out_library);
 /*
-Summary: retire the native image and consume its snapshot owner.
+Summary: proteus_dynamic_library_destroy retires the native image and consumes
+  its snapshot.
 Params: library  owned; invalid after success, retained on failure
 Ownership:
   Success consumes library. Failure retains it and its borrowed runtime for
@@ -154,7 +172,8 @@ Thread-safety: caller must quiesce image users and serialize cleanup.
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_destroy(PDynamicLibrary *library);
 
 /*
-Summary: load the captured image through its reserved native alias.
+Summary: proteus_dynamic_library_load loads the captured image through its
+  reserved native alias.
 Description:
   Native constructors run during this call. Performs no authentication;
   use the plugin loader for configured admission checks before execution.
@@ -167,7 +186,8 @@ Thread-safety: serialize operations; the host controls native loader state.
 */
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_load(PDynamicLibrary *library);
 /*
-Summary: close native execution and confirm alias retirement.
+Summary: proteus_dynamic_library_unload closes the native image and confirms it
+  has left the process.
 Description:
   Successful dlclose alone does not establish retirement. A no-load probe
   retains at most one reference while residency remains. Repeated retries
@@ -186,7 +206,8 @@ Thread-safety: caller must quiesce image users and serialize cleanup.
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_unload(PDynamicLibrary *library);
 
 /*
-Summary: resolve a symbol in the loaded native image.
+Summary: proteus_dynamic_library_symbol_get resolves a symbol in the loaded
+  image.
 Params:
   library   borrowed
   symbol    borrowed for the call
@@ -195,10 +216,12 @@ Ownership: *out_data is borrowed until the library is unloaded.
 Errors:
   NULL library, symbol or out_data assert. Returns SYMBOL_FAILURE when
   cleanup is pending or the symbol cannot be resolved.
+Thread-safety: serialize operations on an image.
 */
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_symbol_get(PDynamicLibrary *library, const char *symbol, void **out_data);
 /*
-Summary: locate a symbol in the frozen image bytes without executing them.
+Summary: proteus_dynamic_library_symbol_inspect locates a symbol in the image
+  bytes without executing them.
 Params:
   library   borrowed
   symbol    borrowed for the call
@@ -208,21 +231,46 @@ Ownership: *out_data is borrowed until the library is destroyed.
 Errors:
   NULL library, symbol, out_data or out_size assert. Returns SYMBOL_FAILURE
   once destruction has begun or when the symbol cannot be located.
+Thread-safety: serialize operations on an image.
 */
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_symbol_inspect(PDynamicLibrary *library, const char *symbol, const void **out_data,
                                                                           uint_large *out_size);
 
-extern void  proteus_dynamic_library_data_attach(PDynamicLibrary *library, void *user_data);
+/*
+Summary: proteus_dynamic_library_data_attach stores a caller pointer on an image.
+Params: user_data  stored, never read or freed by Proteus; NULL clears it
+Ownership: library is borrowed; user_data stays the caller's.
+Errors: NULL library asserts.
+Thread-safety: serialize operations on an image.
+*/
+extern void proteus_dynamic_library_data_attach(PDynamicLibrary *library, void *user_data);
+/*
+Summary: proteus_dynamic_library_data_get returns the attached pointer.
+Returns: what was last attached, or NULL.
+Ownership: library is borrowed; the pointer stays the caller's.
+Errors: NULL library asserts.
+Thread-safety: serialize operations on an image.
+*/
 extern void *proteus_dynamic_library_data_get(const PDynamicLibrary *library);
 
-/*
-The below API is significantly safer to use and internally uses the low-level wrapper API.
-*/
+/* ---------------------------------------------------------------------------- */
+/* PLUGIN LOADER                                                                 */
+/* ---------------------------------------------------------------------------- */
 
+/*
+Summary: PPluginLoader holds a host's policy, trust, interfaces and plugins.
+Description:
+  Nothing is stored on disk. Trust, constraints and interfaces registered on a
+  loader apply to loads and replacements made after the call.
+Ownership: from proteus_plugin_loader_create; release with
+  proteus_plugin_loader_destroy.
+Thread-safety: serialize every operation on one loader.
+*/
 typedef struct PPluginLoader PPluginLoader;
 
 /*
-Summary: admission policy of a plugin loader. Zeroed is the secure default.
+Summary: PPluginLoaderConfiguration, the admission policy of a loader. Zeroed
+  is the secure default.
 Description:
   By default a load needs a signature from a trusted signer, or a trusted hash
   registered for the plugin identifier and version. Either one admits.
@@ -256,14 +304,28 @@ typedef struct PPluginLoaderConfiguration {
   uint_large maximum_image_size;
 } PPluginLoaderConfiguration;
 
+/*
+Summary: PPlugin, the handle of one loaded plugin.
+Ownership:
+  From proteus_plugin_loader_plugin_load; release with
+  proteus_plugin_loader_plugin_destroy. It stays the same handle across a
+  replacement. After an unload it is good only for destroy and metadata_get.
+Thread-safety: serialize operations on its loader.
+*/
 typedef struct PPlugin PPlugin;
 
 /*
-Summary: create a loader with the given admission policy.
-Params: runtime  borrowed; must outlive the loader
-Returns: the owned loader; release with proteus_plugin_loader_destroy.
+Summary: proteus_plugin_loader_create makes a loader with an admission policy.
+Params:
+  runtime        borrowed; must outlive the loader
+  configuration  copied; zeroed is the secure default
+Returns: the owned loader.
+Ownership: release with proteus_plugin_loader_destroy.
 Errors:
   NULL runtime, or pedantic_mode together with allow_unauthenticated, asserts.
+  Allocation failure panics.
+Thread-safety: distinct loaders are independent; they share the runtime's Echo
+  context.
 */
 extern PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoaderConfiguration configuration);
 /*
@@ -279,44 +341,157 @@ Thread-safety: exclusive access to the loader.
 */
 extern void proteus_plugin_loader_destroy(PPluginLoader *loader);
 
+/*
+Summary: proteus_plugin_loader_trusted_hash_add trusts one exact plugin file.
+Description:
+  The digest is the SHA-256 of the whole file, as proteus_sign prints it. It
+  authorises that file when the plugin records this identifier and version.
+  One identifier and version may hold several digests.
+Params:
+  loader               borrowed
+  trusted_sha256_hash  copied
+  plugin_identifier    exact, copied; no namespaces
+  plugin_version       from PROTEUS_VERSION
+Errors:
+  NULL arguments, or an identifier that is empty or longer than
+  PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX, assert.
+Thread-safety: serialize operations on a loader.
+*/
 extern void proteus_plugin_loader_trusted_hash_add(PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
                                                    const char *plugin_identifier, NexusSemanticVersion plugin_version);
+/*
+Summary: proteus_plugin_loader_trusted_hash_add_from_string is trusted_hash_add
+  for a digest in hexadecimal.
+Params:
+  loader               borrowed
+  trusted_sha256_hash  64 hexadecimal characters, read during the call
+  plugin_identifier    exact, copied
+  plugin_version       from PROTEUS_VERSION
+Errors:
+  NULL arguments or an invalid identifier assert. Returns INVALID_TRUSTED_HASH
+  when the text is not a digest.
+Thread-safety: serialize operations on a loader.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_trusted_hash_add_from_string(PPluginLoader *loader, const char *trusted_sha256_hash,
                                                                                       const char          *plugin_identifier,
                                                                                       NexusSemanticVersion plugin_version);
-extern boolean    proteus_plugin_loader_trusted_hash_remove(PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
-                                                            const char *plugin_identifier, NexusSemanticVersion plugin_version);
-extern boolean    proteus_plugin_loader_trusted_hash_exists(const PPluginLoader *loader, const char *plugin_identifier,
-                                                            NexusSemanticVersion plugin_version);
-extern boolean    proteus_plugin_loader_trusted_hash_contains(const PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
-                                                              const char *plugin_identifier, NexusSemanticVersion plugin_version);
+/*
+Summary: proteus_plugin_loader_trusted_hash_remove revokes one digest.
+Description: running plugins stay loaded.
+Returns: TRUE when the digest was registered for that identifier and version.
+Errors: NULL arguments or an invalid identifier assert.
+Thread-safety: serialize operations on a loader.
+*/
+extern boolean proteus_plugin_loader_trusted_hash_remove(PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
+                                                         const char *plugin_identifier, NexusSemanticVersion plugin_version);
+/*
+Summary: proteus_plugin_loader_trusted_hash_exists asks for any digest of a
+  plugin version.
+Returns: TRUE when at least one is registered.
+Errors: NULL arguments or an invalid identifier assert.
+Thread-safety: serialize against changes to the loader.
+*/
+extern boolean proteus_plugin_loader_trusted_hash_exists(const PPluginLoader *loader, const char *plugin_identifier,
+                                                         NexusSemanticVersion plugin_version);
+/*
+Summary: proteus_plugin_loader_trusted_hash_contains asks for one digest.
+Returns: TRUE when it is registered for that identifier and version.
+Errors: NULL arguments or an invalid identifier assert.
+Thread-safety: serialize against changes to the loader.
+*/
+extern boolean proteus_plugin_loader_trusted_hash_contains(const PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
+                                                           const char *plugin_identifier, NexusSemanticVersion plugin_version);
+/*
+Summary: proteus_plugin_loader_trusted_hash_count_get counts a plugin version's
+  digests.
+Returns: the number registered, zero when there are none.
+Errors: NULL arguments or an invalid identifier assert.
+Thread-safety: serialize against changes to the loader.
+*/
 extern uint_large proteus_plugin_loader_trusted_hash_count_get(const PPluginLoader *loader, const char *plugin_identifier,
                                                                NexusSemanticVersion plugin_version);
+/*
+Summary: proteus_plugin_loader_trusted_hashes_remove revokes every digest of one
+  plugin version.
+Returns: how many were removed.
+Errors: NULL arguments or an invalid identifier assert.
+Thread-safety: serialize operations on a loader.
+*/
 extern uint_large proteus_plugin_loader_trusted_hashes_remove(PPluginLoader *loader, const char *plugin_identifier,
                                                               NexusSemanticVersion plugin_version);
-extern void       proteus_plugin_loader_trusted_hashes_clear(PPluginLoader *loader);
+/*
+Summary: proteus_plugin_loader_trusted_hashes_clear revokes every digest.
+Errors: NULL loader asserts.
+Thread-safety: serialize operations on a loader.
+*/
+extern void proteus_plugin_loader_trusted_hashes_clear(PPluginLoader *loader);
 
 /*
-A trusted hash is the SHA-256 of the exact plugin file.
-
-A signer's plugin_identifier is either exact or a namespace ending in ".*":
-"com.acme.*" covers identifiers beginning "com.acme.", and not "com.acme".
-remove and contains act on the registration as written, without expanding it.
+Summary: proteus_plugin_loader_trusted_signer_add trusts an author's Ed25519 key
+  for one identifier or a namespace.
+Description:
+  A namespace ends in ".*": "com.acme.*" covers identifiers beginning
+  "com.acme.", and not "com.acme". There is no pattern that covers every
+  identifier. A signature does not say how new a plugin is: use
+  proteus_plugin_loader_plugin_constraint_set to keep an old signed version
+  out.
+Params:
+  loader             borrowed
+  public_key         copied
+  plugin_identifier  identifier or namespace, copied
+Errors:
+  NULL arguments, an all-zero key, or an identifier that is empty or longer
+  than PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX, assert.
+Thread-safety: serialize operations on a loader.
 */
-
 extern void proteus_plugin_loader_trusted_signer_add(PPluginLoader *loader, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
                                                      const char *plugin_identifier);
+/*
+Summary: proteus_plugin_loader_trusted_signer_add_from_string is
+  trusted_signer_add for a key in hexadecimal.
+Params:
+  loader             borrowed
+  public_key_hex     64 hexadecimal characters, as proteus_sign prints them
+  plugin_identifier  identifier or namespace, copied
+Errors:
+  NULL arguments or an invalid identifier assert. Returns INVALID_SIGNER_KEY
+  when the text is not a key or the key is all zeros.
+Thread-safety: serialize operations on a loader.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_trusted_signer_add_from_string(PPluginLoader *loader, const char *public_key_hex,
                                                                                         const char *plugin_identifier);
+/*
+Summary: proteus_plugin_loader_trusted_signer_remove revokes one registration.
+Description:
+  The identifier or namespace is matched as it was registered; it is not
+  expanded. Running plugins stay loaded.
+Returns: TRUE when that registration existed.
+Errors: NULL arguments, an all-zero key or an invalid identifier assert.
+Thread-safety: serialize operations on a loader.
+*/
 extern boolean proteus_plugin_loader_trusted_signer_remove(PPluginLoader *loader, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
                                                            const char *plugin_identifier);
+/*
+Summary: proteus_plugin_loader_trusted_signer_contains asks for one
+  registration, as written.
+Returns: TRUE when that key is registered for that identifier or namespace.
+  A namespace that covers an identifier does not count for it.
+Errors: NULL arguments, an all-zero key or an invalid identifier assert.
+Thread-safety: serialize against changes to the loader.
+*/
 extern boolean proteus_plugin_loader_trusted_signer_contains(const PPluginLoader *loader,
                                                              const byte           public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
                                                              const char          *plugin_identifier);
-extern void    proteus_plugin_loader_trusted_signers_clear(PPluginLoader *loader);
+/*
+Summary: proteus_plugin_loader_trusted_signers_clear revokes every signer.
+Errors: NULL loader asserts.
+Thread-safety: serialize operations on a loader.
+*/
+extern void proteus_plugin_loader_trusted_signers_clear(PPluginLoader *loader);
 
 /*
-Summary: allow plugins to link against one native library.
+Summary: proteus_plugin_loader_dependency_allow lets plugins link against one
+  native library.
 Description:
   A loader with no entry does not restrict dependencies, except in
   pedantic_mode, which then refuses every load. With entries, a plugin naming any
@@ -334,7 +509,8 @@ Thread-safety: serialize operations on a loader.
 extern void proteus_plugin_loader_dependency_allow(PPluginLoader *loader, const char *library_name);
 
 /*
-Summary: state which versions of one plugin the loader accepts.
+Summary: proteus_plugin_loader_plugin_constraint_set states which versions of
+  one plugin the loader accepts.
 Description:
   Applies to later loads of that identifier and replaces an earlier constraint
   for it. A refused load returns REJECTED_VERSION before any plugin code runs.
@@ -353,16 +529,19 @@ extern void proteus_plugin_loader_plugin_constraint_set(PPluginLoader *loader, c
                                                         const ProteusVersionConstraint *constraint);
 
 /*
-Contracts. The host states what it offers and what it expects before loading;
-a load is refused before any plugin code runs when a required interface is
-missing on either side or its version is not accepted. Interfaces are matched by
-identifier and functions by position: a function one side does not know is NULL,
-and a constraint that accepts another major version asserts that its table
-begins the same way. An optional interface whose version is not accepted counts
-as absent.
-
-The macros are the documented form. A table of another type does not compile:
-pointers to unrelated types cannot be subtracted.
+Summary: PROTEUS_PROVIDE, PROTEUS_REQUIRE and PROTEUS_BIND, the typed forms of
+  interface_provide, interface_require and plugin_bind.
+Description:
+  The host states what it offers and what it expects before loading; a load is
+  refused before any plugin code runs when a required interface is missing on
+  either side or its version is not accepted. Interfaces are matched by
+  identifier and functions by position: a function one side does not know is
+  NULL. A constraint that accepts another major version therefore asserts that
+  its table begins the same way; the schema comparison checks that only when
+  both sides carry a schema. An optional interface whose version is not
+  accepted counts as absent.
+  A table of another type does not compile: pointers to unrelated types cannot
+  be subtracted.
 */
 #define PROTEUS_PROVIDE(loader, Name, table)                                                                                                         \
   ((void)NEXUS_SIZEOF((table) - (const Name *)0), proteus_plugin_loader_interface_provide((loader), &proteus_interface_##Name.declaration, (table)))
@@ -372,7 +551,8 @@ pointers to unrelated types cannot be subtracted.
   ((void)NEXUS_SIZEOF((table) - (Name *)0), proteus_plugin_loader_plugin_bind((loader), (plugin), &proteus_interface_##Name.declaration, (table)))
 
 /*
-Summary: offer an interface to the plugins loaded from now on.
+Summary: proteus_plugin_loader_interface_provide offers an interface to the
+  plugins loaded from now on.
 Params:
   loader       borrowed
   declaration  &proteus_interface_Name; copied
@@ -384,7 +564,8 @@ Thread-safety: serialize operations on a loader.
 extern void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration, const void *table);
 
 /*
-Summary: expect the plugins loaded from now on to provide an interface.
+Summary: proteus_plugin_loader_interface_require expects the plugins loaded
+  from now on to provide an interface.
 Params:
   loader       borrowed
   declaration  &proteus_interface_Name; copied
@@ -399,30 +580,79 @@ extern void proteus_plugin_loader_interface_require(PPluginLoader *loader, const
                                                     const ProteusVersionConstraint *constraint, uint32 presence);
 
 /*
-Summary: fill a host table with a plugin's functions.
+Summary: proteus_plugin_loader_plugin_bind fills a host table with a plugin's
+  functions.
 Params:
   loader       borrowed
   plugin       borrowed; loaded
   declaration  &proteus_interface_Name of a required interface
   out_table    out; a Name struct the host owns. Zeroed when the plugin does not
     provide an optional interface, and on failure.
-Returns: MISSING_INTERFACE or INCOMPATIBLE_INTERFACE when a required interface
-  cannot be bound, which only happens to a plugin loaded before the requirement.
 Ownership:
   Proteus remembers the address until unload or destroy zeroes the table, so it
   must outlive the plugin. Keep a pointer to it; a copy is not updated.
 Errors:
-  NULL arguments, a foreign or unloaded plugin, or an interface that was never
-  required assert.
+  NULL arguments, a foreign, unloaded or failed plugin, an invalid
+  declaration, or an interface that was never required assert. Returns
+  MISSING_INTERFACE or INCOMPATIBLE_INTERFACE when a required interface cannot
+  be bound, which only happens to a plugin loaded before the requirement, and
+  SCHEMA_MISMATCH or MISSING_SCHEMA when this table's declaration fails the
+  schema rules against the plugin's.
 Thread-safety: serialize operations on a loader.
 */
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_bind(PPluginLoader *loader, PPlugin *plugin,
                                                                      const ProteusInterfaceDeclaration *declaration, void *out_table);
 
+/*
+Summary: proteus_plugin_loader_plugin_load admits, checks and loads one plugin.
+Description:
+  In order: capture the file into an image; check its ELF structure, metadata
+  and Proteus ABI version; authenticate it; apply the version constraint and the
+  dependency list; compare its interfaces with the host's. Only then is the
+  image given to the native loader, which runs its constructors, and after that
+  its load callback.
+Params:
+  loader      borrowed
+  path        borrowed for the call
+  out_plugin  out; NULL on failure
+Ownership:
+  Release *out_plugin with proteus_plugin_loader_plugin_destroy. path is not
+  reopened after the call.
+Errors:
+  NULL arguments assert. Refusals, by root code:
+    INVALID_SIGNATURE      no signature record, or a signature that is damaged
+    UNAUTHENTICATED        nothing the policy accepts authorises the file
+    REJECTED_VERSION       the version constraint set on the loader
+    DISALLOWED_DEPENDENCY  the dependency list
+    INVALID_LIBRARY        dependency entries that cannot be read unambiguously
+    INVALID_CONTRACT       unreadable interface records or mismatched tables
+    MISSING_INTERFACE, INCOMPATIBLE_INTERFACE, SCHEMA_MISMATCH, MISSING_SCHEMA
+    LOAD_FAILURE           metadata, ABI version, native loading or the plugin's
+      load callback
+  A file that cannot be captured or is not a shared object for this machine
+  fails with the codes of proteus_dynamic_library_create.
+Thread-safety: serialize operations on a loader.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
+/*
+Summary: proteus_plugin_loader_plugin_unload runs the unload callback and unloads
+  the image, keeping the handle.
+Description:
+  Zeroes the tables bound to the plugin. Unloading twice succeeds. The handle
+  is then good only for destroy and metadata_get.
+Ownership: loader and plugin are borrowed.
+Errors:
+  NULL arguments, a foreign plugin, or a failed one assert. Returns
+  UNLOAD_FAILURE when the callback fails, which leaves the plugin loaded and
+  its tables bound, or a forwarded native error; the root cause is RESIDENT
+  while the image stays in the process.
+Thread-safety: serialize operations on a loader, and keep every call into the
+  plugin finished for the duration.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin);
 /*
-Summary: exchange a loaded plugin for another image of the same plugin.
+Summary: proteus_plugin_loader_plugin_replace exchanges a loaded plugin for
+  another image of the same plugin.
 Description:
   The successor is admitted and checked as a load is, while the old plugin runs.
   A plugin with suspend then suspends; the successor loads from a copy of its
@@ -431,7 +661,8 @@ Description:
 Params:
   loader  borrowed; owner of the plugin
   plugin  borrowed; loaded. The handle stays valid and answers for the successor.
-  path    borrowed; the successor, which may be where the plugin was loaded from
+  path    borrowed for the call; the successor, which may be where the plugin
+    was loaded from
 Ownership: tables bound to the plugin are overwritten with the successor's.
 Returns:
   success once the successor is in service, even when the old plugin's unload
@@ -451,7 +682,7 @@ Thread-safety: serialize operations on a loader, and keep every call into the
 */
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_replace(PPluginLoader *loader, PPlugin *plugin, const NexusPath *path);
 /*
-Summary: deinitialize a plugin and release it.
+Summary: proteus_plugin_loader_plugin_destroy unloads a plugin and releases it.
 Params:
   loader  borrowed; owner of the plugin
   plugin  consumed on success, retained on failure
@@ -460,14 +691,16 @@ Ownership:
   and keeps its snapshot, at most until process exit.
 Errors:
   NULL arguments or a foreign plugin assert. Returns deinitialization, unload
-  or release errors.
-Thread-safety: serialize operations on a loader.
+  or release errors, forwarded.
+Thread-safety: serialize operations on a loader, and keep every call into the
+  plugin finished for the duration.
 */
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_destroy(PPluginLoader *loader, PPlugin *plugin);
-extern ProteusPluginMetadata       proteus_plugin_loader_plugin_metadata_get(PPluginLoader *loader, PPlugin *plugin);
-
 /*
-TODO:
-- Extract trusted hash manager into credential library
-- Extract signature and trusted identity stuff into credential library
+Summary: proteus_plugin_loader_plugin_metadata_get returns a plugin's identity.
+Returns: a copy of the name, identifier and versions read from the image.
+Ownership: loader and plugin are borrowed.
+Errors: NULL arguments or a foreign plugin assert.
+Thread-safety: serialize operations on a loader.
 */
+extern ProteusPluginMetadata proteus_plugin_loader_plugin_metadata_get(PPluginLoader *loader, PPlugin *plugin);

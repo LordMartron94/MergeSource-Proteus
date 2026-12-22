@@ -1,3 +1,11 @@
+add_library(proteus_test_hello_world SHARED fixtures/p_hello_world.c)
+target_link_libraries(proteus_test_hello_world PRIVATE MergeSource::Options Proteus::PluginAPI)
+set_target_properties(proteus_test_hello_world PROPERTIES C_VISIBILITY_PRESET hidden)
+add_dependencies(proteus_test_hello_world proteus_sign)
+add_custom_command(TARGET proteus_test_hello_world POST_BUILD
+    COMMAND "$<TARGET_FILE:proteus_sign>" "$<TARGET_FILE:proteus_test_hello_world>" "${PROTEUS_TEST_SEED}"
+    VERBATIM)
+
 add_executable(proteus_test
     main.c
 )

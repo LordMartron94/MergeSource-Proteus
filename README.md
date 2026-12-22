@@ -1,41 +1,32 @@
 # Proteus
 
-Proteus owns the admission, linkage, lifecycle and replacement of dynamically
-loaded executable modules.
+Proteus is a C library for applications that load plugins. The application (the
+host) and each plugin state which functions they offer and expect. Proteus
+checks that the plugin file is one the host trusts and that both sides agree,
+before any plugin code runs. It can then replace a running plugin with a newer
+build and keep the old one if that fails.
 
-The initial scaffold provides the standard Echo-backed runtime. Module admission,
-ABI/linkage contracts, lifecycle transitions and replacement mechanics remain
-open for subsequent design.
+**A plugin that is loaded can do anything the host can.** This release
+authenticates plugins and does not confine them. Read the
+[threat model](docs/threat-model.md) before loading code you did not write.
 
-The public interface is `proteus.h`. See [DESIGN.md](DESIGN.md) for the library
-boundary and dependency responsibilities.
+Linux only, with GCC or Clang.
 
-## Contracts
+## Quickstart
 
-A host and a plugin agree on what they may call through interfaces, each written
-once as a list macro (`PROTEUS_INTERFACE_DEFINE`). The host offers and requires
-them on a loader (`PROTEUS_PROVIDE`, `PROTEUS_REQUIRE`) and binds a loaded
-plugin's table with `PROTEUS_BIND`; a plugin names its own in
-`PROTEUS_PLUGIN_DEFINE`. A missing required interface or an unaccepted version
-is refused before any plugin code runs. Function signatures are not compared
-yet. `proteus.h` and `proteus_plugin_api.h` document each macro.
+This builds Proteus and an example host and plugin, signs the plugin with a key
+you generate, and runs it. Install the packages listed under
+[Dependencies and build](#dependencies-and-build) first.
 
-## Dependencies and build
-
-On Debian 12, run `sudo apt install build-essential cmake git libssl-dev`.
-Other Linux systems need C and C++ compilers, CMake 3.20+, Git and OpenSSL 3
-development files. Nexus fetches stb, xxHash, BLAKE3 and Argon2 during
-configuration.
-
-Start in a new directory containing this checkout named `proteus`.
-Clone the dependencies beside it.
+In a new, empty directory, fetch Proteus and the two libraries it uses:
 
 ```sh
 git clone --branch public https://github.com/LordMartron94/MergeSource-Nexus.git nexus
 git clone --branch public https://github.com/LordMartron94/MergeSource-Echo.git echo
+git clone --branch public https://github.com/LordMartron94/MergeSource-Proteus.git proteus
 ```
 
-Save this as `CMakeLists.txt` in the same parent directory.
+Save this as `CMakeLists.txt` in that directory, beside the three checkouts:
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
@@ -46,73 +37,98 @@ add_subdirectory(echo)
 add_subdirectory(proteus)
 ```
 
-Build from that parent directory.
+Build the examples:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPROTEUS_BUILD_EXAMPLES=ON
+cmake --build build --parallel 4 --target proteus_examples
+```
+
+Make a signing key, which is 32 random bytes that only you can read, and sign
+the plugin with it:
+
+```sh
+(umask 077 && head -c 32 /dev/urandom > author.seed)
+build/proteus/proteus_sign build/proteus/examples/greeter_plugin.so author.seed
+```
+
+Run the host, giving it the plugin and the public half of the key:
+
+```sh
+build/proteus/examples/greeter_host build/proteus/examples/greeter_plugin.so \
+  "$(build/proteus/proteus_sign --public-key author.seed)"
+```
+
+Among Proteus's log lines you should see:
+
+```
+plugin says: greeter loaded
+plugin says: Hello, world!
+plugin says: greeter unloaded
+```
+
+Leave out the signing step, or pass another key, and the host refuses the
+plugin without running any of it.
+
+The second example replaces a running plugin and carries its state across. Its
+two plugins are `counter_1.so` and `counter_2.so`:
+
+```sh
+build/proteus/proteus_sign build/proteus/examples/counter_1.so author.seed
+build/proteus/proteus_sign build/proteus/examples/counter_2.so author.seed
+build/proteus/examples/counter_host build/proteus/examples/counter_1.so \
+  build/proteus/examples/counter_2.so \
+  "$(build/proteus/proteus_sign --public-key author.seed)"
+```
+
+It prints totals of 5, 10 and 15: the count survives the replacement, and an
+attempt to go back to the older build is refused.
+
+## Dependencies and build
+
+Proteus uses [Nexus](https://github.com/LordMartron94/MergeSource-Nexus)
+(platform services, hashing, signatures) and
+[Echo](https://github.com/LordMartron94/MergeSource-Echo) (logging). Nexus
+fetches stb, xxHash, BLAKE3 and Argon2 during configuration, so the first
+configure needs network access.
+
+On Debian 12, run `sudo apt install build-essential cmake git libssl-dev`.
+Other Linux systems need C and C++ compilers, CMake 3.20+, Git and OpenSSL 3
+development files. The tests also need Python 3.
+
+The clone and `CMakeLists.txt` steps of the quickstart are the standalone
+setup. To build only the library:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 2 --target proteus
+cmake --build build --parallel 4 --target proteus
 ```
 
-CMake consumers link `Proteus::Proteus`. Create a `ProteusRuntime` with a
-caller-owned `EchoRuntime`, then destroy Proteus before destroying Echo.
+To build and run the tests:
 
-## Goals
+```sh
+cmake -S . -B build -DPROTEUS_BUILD_TESTS=ON
+cmake --build build --parallel 4
+ctest --test-dir build -R proteus --output-on-failure
+```
 
-- Extreme Speed
-- Security by Design (but configurable)
-- Flexible
+CMake consumers link `Proteus::Proteus` in a host and `Proteus::PluginAPI` in a
+plugin. `proteus_sign` is built unless `PROTEUS_BUILD_TOOLS` is `OFF`.
 
-### Security Principles
+Proteus needs executable, sealable memory files (`memfd_create`) and `/proc`
+mounted.
 
-- Structural Validation
-- Trusted Identities (TODO: delegate to new library)
-- Source verification
-	- Authentication does not ultimately prevent malicious code from executing if the plugin-author wrote it, however, it does prevent malicious code being injected in the binary without breaking the signature or the trusted hash.
-- Potential "complete" plugin runtime isolation 
-	- Configurable per-plugin so clients can choose to load trusted plugins in the same runtime and isolate others
+## Documentation
 
-## Executable snapshots on Linux
+- [Host guide](docs/host-guide.md): loading, trust, versions, replacement.
+- [Plugin guide](docs/plugin-guide.md): writing, building and signing a plugin.
+- [Threat model](docs/threat-model.md): what is and is not protected.
+- [Security policy](SECURITY.md): how to report a vulnerability.
+- [Design](DESIGN.md), [glossary](GLOSSARY.md) and
+  [decision records](docs/ADR-INDEX.md).
+- `proteus.h` and `proteus_plugin_api.h` document every function and macro.
+- `examples/` holds the two programs above, to copy from.
 
-Creating a dynamic library captures the candidate into a sealed executable
-snapshot before inspecting ELF data. Metadata, trusted hashes, signatures and
-native loading use that same snapshot. The source path is retained for
-diagnostics; loading never reopens it. This closes both pathname substitution
-and in-place mutation races between admission and execution.
+## Licence
 
-This mechanism does not authenticate a plugin by itself. The plugin loader does:
-a zeroed configuration refuses a plugin that has neither a signature from a
-trusted signer nor a trusted hash. A signer is registered for one identifier or
-a namespace such as `com.acme.*`. A trusted hash is the SHA-256 of the exact
-plugin file. `security_policy.allow_unauthenticated` turns the requirement off,
-for development builds. Capture
-can observe a mixture of concurrent source writes; admission validates the
-resulting frozen bytes. The kernel, native loader, host configuration and
-native dependencies remain trusted.
-
-`proteus_plugin_loader_dependency_allow` lists the native libraries a plugin may
-link against. With a list, a plugin naming any other library is refused before
-it is loaded; `pedantic_mode` requires one. Only the plugin's own list is read,
-not what its dependencies contain or need, and it cannot stop a plugin from
-opening a library while it runs.
-
-Capture adds one linear file copy, memory-backed storage and one descriptor per
-live image. Linux must permit executable, sealable memfds and provide the
-`/proc/self/fd` loader alias. Failure returns an error without a source-path or
-writable-file fallback. Sibling-only `$ORIGIN` dependency layouts based on the
-original source directory are unsupported; use independently trusted native
-search paths or absolute dependency locations.
-
-A successful native close may leave an image resident, for example with
-`NODELETE` or outstanding native references. Proteus probes retirement before
-releasing its alias. Unload/destruction returns an error and retains ownership
-while residency is unresolved; callers must retain the library/runtime and
-retry cleanup. A pinned image stays resident until process exit; the plugin
-loader takes over such a plugin on destruction and keeps its snapshot.
-
-Capture reads the whole file into memory before any admission check. The
-loader refuses files above `maximum_image_size` (256 MiB when zero) before
-allocating that memory. It also refuses plugin files on `noexec` mounts unless
-`security_policy.allow_noexec_source` is `TRUE`.
-
-The regression suite uses a public test-only signing seed. It is not a
-publisher credential and must never be used to sign deployment artifacts.
+MIT. See [LICENSE](LICENSE).
