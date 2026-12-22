@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <nexus.h>
+#include "../proteus_plugin_api.h"
 #include "../proteus.h"
 #include "../src/p_internal.h"
 
