@@ -25,6 +25,10 @@ For software using Proteus, use 'proteus.h' instead.
 #define PROTEUS_INTERFACE_IDENTIFIER_LENGTH_MAX 127U
 #define PROTEUS_INTERFACE_NAME_LENGTH_MAX       63U
 #define PROTEUS_INTERFACE_FUNCTIONS_MAXIMUM     256U
+/* A type spelling or name in a schema, its terminator included. */
+#define PROTEUS_SCHEMA_TEXT_CAPACITY 64U
+/* The schema entries of one interface, the ending one not counted. */
+#define PROTEUS_INTERFACE_SCHEMA_ENTRIES_MAXIMUM 4096U
 /* Required and provided interfaces of one plugin, together. */
 #define PROTEUS_PLUGIN_INTERFACES_MAXIMUM 64U
 
@@ -167,13 +171,32 @@ semicolon and generates
   } AppLog;
 
 called as log.write(log.context, 1, "x"), and proteus_interface_AppLog, the flat
-record of identifier, version and function count that Proteus compares before
-any plugin code runs. A later minor version only appends functions.
+record of identifier, version, function count and schema that Proteus compares
+before any plugin code runs. A later minor version only appends functions.
+
+The last argument lists the types of the interface that are not scalars. A struct
+whose layout is to be compared gets its own list of fields, each naming the
+struct again; a type whose contents are private is opaque:
+
+  #define RECT_FIELDS(M) M(Rect, float, width) M(Rect, float, height)
+  #define DRAW_TYPES(STRUCT, OPAQUE) STRUCT(Rect, RECT_FIELDS) OPAQUE(Canvas)
+
+Name a type by what is left of its spelling without const, volatile, struct,
+union, enum and *. pedantic_mode requires every name that is not a C or Nexus
+scalar to be listed, because Proteus has only the spelling: typedefs of scalars,
+of arrays and of function pointers, and enums, are listed as opaque.
+
+The schema is compiled in unless PROTEUS_SCHEMAS is defined as 0 before this
+header is included. Spellings are compared without their whitespace.
 */
+
+#ifndef PROTEUS_SCHEMAS
+#  define PROTEUS_SCHEMAS 1
+#endif
 
 /* Flat data: read from a plugin image without loading it. */
 typedef struct ProteusInterfaceDeclaration {
-  uint32 record_size; /* bytes of the whole record */
+  uint32 record_size; /* bytes of the whole record, the schema entries included */
   uint32 function_count;
 
   NexusSemanticVersion version;
@@ -181,23 +204,49 @@ typedef struct ProteusInterfaceDeclaration {
   char identifier[PROTEUS_INTERFACE_IDENTIFIER_LENGTH_MAX + 1U];
 } ProteusInterfaceDeclaration;
 
-#define PROTEUS_NO_TYPES(T)
+typedef enum ProteusSchemaKind {
+  PSK_END = 0,   /* the last entry */
+  PSK_FUNCTION,  /* name, return spelling and size; count parameters follow */
+  PSK_PARAMETER, /* spelling and size */
+  PSK_STRUCT,    /* name and size; count fields follow */
+  PSK_FIELD,     /* name, spelling, size and offset */
+  PSK_OPAQUE     /* name */
+} ProteusSchemaKind;
+
+/*
+One entry of the schema that follows a declaration: the functions in table order,
+then the listed types, then PSK_END. Fields a kind does not name are zero.
+*/
+typedef struct ProteusSchemaEntry {
+  uint32 kind; /* a ProteusSchemaKind */
+  uint32 count;
+  uint32 size;
+  uint32 offset;
+
+  char name[PROTEUS_SCHEMA_TEXT_CAPACITY];
+  char spelling[PROTEUS_SCHEMA_TEXT_CAPACITY];
+} ProteusSchemaEntry;
+
+#define PROTEUS_NO_TYPES(STRUCT, OPAQUE)
 #define PROTEUS_NO_INTERFACES(X)
 
 /* Internal helpers of the two macros above; not for direct use. */
 /* Types and parameter names cannot be parenthesized in a declaration.
    NOLINTBEGIN(bugprone-macro-parentheses) */
 #define PROTEUS_SELECT_(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, selected, ...) selected
-#define PROTEUS_MEMBER_(return_type, ...)                                                                                                            \
-  PROTEUS_SELECT_(__VA_ARGS__, PROTEUS_MEMBER_8_, PROTEUS_UNPAIRED_, PROTEUS_MEMBER_7_, PROTEUS_UNPAIRED_, PROTEUS_MEMBER_6_, PROTEUS_UNPAIRED_,     \
-                  PROTEUS_MEMBER_5_, PROTEUS_UNPAIRED_, PROTEUS_MEMBER_4_, PROTEUS_UNPAIRED_, PROTEUS_MEMBER_3_, PROTEUS_UNPAIRED_,                  \
-                  PROTEUS_MEMBER_2_, PROTEUS_UNPAIRED_, PROTEUS_MEMBER_1_, PROTEUS_UNPAIRED_, PROTEUS_MEMBER_0_, PROTEUS_UNPAIRED_)                  \
-  (return_type, __VA_ARGS__)
-#define PROTEUS_MEMBER_0_(r, f)                                                 r (*f)(void *context);
-#define PROTEUS_MEMBER_1_(r, f, t1, n1)                                         r (*f)(void *context, t1 n1);
-#define PROTEUS_MEMBER_2_(r, f, t1, n1, t2, n2)                                 r (*f)(void *context, t1 n1, t2 n2);
-#define PROTEUS_MEMBER_3_(r, f, t1, n1, t2, n2, t3, n3)                         r (*f)(void *context, t1 n1, t2 n2, t3 n3);
-#define PROTEUS_MEMBER_4_(r, f, t1, n1, t2, n2, t3, n3, t4, n4)                 r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4);
+/* The number of type, name pairs behind a function name; a lone one does not compile. */
+#define PROTEUS_ARITY_(...)                                                                                                                          \
+  PROTEUS_SELECT_(__VA_ARGS__, 8_, UNPAIRED_, 7_, UNPAIRED_, 6_, UNPAIRED_, 5_, UNPAIRED_, 4_, UNPAIRED_, 3_, UNPAIRED_, 2_, UNPAIRED_, 1_,          \
+                  UNPAIRED_, 0_, UNPAIRED_)
+#define PROTEUS_JOIN_(a, b)     PROTEUS_JOIN_NOW_(a, b)
+#define PROTEUS_JOIN_NOW_(a, b) a##b
+
+#define PROTEUS_MEMBER_(return_type, ...)                       PROTEUS_JOIN_(PROTEUS_MEMBER_, PROTEUS_ARITY_(__VA_ARGS__))(return_type, __VA_ARGS__)
+#define PROTEUS_MEMBER_0_(r, f)                                 r (*f)(void *context);
+#define PROTEUS_MEMBER_1_(r, f, t1, n1)                         r (*f)(void *context, t1 n1);
+#define PROTEUS_MEMBER_2_(r, f, t1, n1, t2, n2)                 r (*f)(void *context, t1 n1, t2 n2);
+#define PROTEUS_MEMBER_3_(r, f, t1, n1, t2, n2, t3, n3)         r (*f)(void *context, t1 n1, t2 n2, t3 n3);
+#define PROTEUS_MEMBER_4_(r, f, t1, n1, t2, n2, t3, n3, t4, n4) r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4);
 #define PROTEUS_MEMBER_5_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5)         r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4, t5 n5);
 #define PROTEUS_MEMBER_6_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6) r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4, t5 n5, t6 n6);
 #define PROTEUS_MEMBER_7_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6, t7, n7)                                                              \
@@ -206,10 +255,111 @@ typedef struct ProteusInterfaceDeclaration {
   r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4, t5 n5, t6 n6, t7 n7, t8 n8);
 #define PROTEUS_COUNT_(...) +1U
 
+/* A constant that does not compile when the text does not fit its entry. */
+#define PROTEUS_TEXT_CHECK_(text) (0U * (uint32)NEXUS_SIZEOF(char[(NEXUS_SIZEOF(text) <= PROTEUS_SCHEMA_TEXT_CAPACITY) ? 1 : -1]))
+#define PROTEUS_TYPE_SIZE_(type)  ((uint32)NEXUS_SIZEOF(type))
+
+/* sizeof(void) is not C, so a void return has its own size, zero. */
+#ifdef __cplusplus
+template<class T> struct ProteusReturnSize_ {
+  static const uint32 value = (uint32)sizeof(T);
+};
+template<> struct ProteusReturnSize_<void> {
+  static const uint32 value = 0U;
+};
+#  define PROTEUS_RETURN_SIZE_(type) (ProteusReturnSize_<type>::value)
+#else
+#  define PROTEUS_RETURN_SIZE_(type)                                                                                                                 \
+    (__builtin_types_compatible_p(type, void)                                                                                                        \
+         ? 0U                                                                                                                                        \
+         : (uint32)NEXUS_SIZEOF(*__builtin_choose_expr(__builtin_types_compatible_p(type, void), (char *)0, (type *)0)))
+#endif
+
+/* The entries of one function: itself and one per parameter. */
+#define PROTEUS_ENTRIES_(return_type, ...) PROTEUS_JOIN_(PROTEUS_ENTRIES_, PROTEUS_ARITY_(__VA_ARGS__))
+#define PROTEUS_ENTRIES_0_                 +1U
+#define PROTEUS_ENTRIES_1_                 +2U
+#define PROTEUS_ENTRIES_2_                 +3U
+#define PROTEUS_ENTRIES_3_                 +4U
+#define PROTEUS_ENTRIES_4_                 +5U
+#define PROTEUS_ENTRIES_5_                 +6U
+#define PROTEUS_ENTRIES_6_                 +7U
+#define PROTEUS_ENTRIES_7_                 +8U
+#define PROTEUS_ENTRIES_8_                 +9U
+
+#define PROTEUS_FUNCTION_(return_type, ...) PROTEUS_JOIN_(PROTEUS_FUNCTION_, PROTEUS_ARITY_(__VA_ARGS__))(return_type, __VA_ARGS__)
+#define PROTEUS_HEAD_(r, f, parameters)                                                                                                              \
+  {PSK_FUNCTION, (parameters), PROTEUS_RETURN_SIZE_(r) + PROTEUS_TEXT_CHECK_(#r) + PROTEUS_TEXT_CHECK_(#f), 0U, #f, #r},
+#define PROTEUS_PARAMETER_(t)                             {PSK_PARAMETER, 0U, PROTEUS_TYPE_SIZE_(t) + PROTEUS_TEXT_CHECK_(#t), 0U, "", #t},
+#define PROTEUS_FUNCTION_0_(r, f)                         PROTEUS_HEAD_(r, f, 0U)
+#define PROTEUS_FUNCTION_1_(r, f, t1, n1)                 PROTEUS_HEAD_(r, f, 1U) PROTEUS_PARAMETER_(t1)
+#define PROTEUS_FUNCTION_2_(r, f, t1, n1, t2, n2)         PROTEUS_HEAD_(r, f, 2U) PROTEUS_PARAMETER_(t1) PROTEUS_PARAMETER_(t2)
+#define PROTEUS_FUNCTION_3_(r, f, t1, n1, t2, n2, t3, n3) PROTEUS_HEAD_(r, f, 3U) PROTEUS_PARAMETER_(t1) PROTEUS_PARAMETER_(t2) PROTEUS_PARAMETER_(t3)
+#define PROTEUS_FUNCTION_4_(r, f, t1, n1, t2, n2, t3, n3, t4, n4)                                                                                    \
+  PROTEUS_HEAD_(r, f, 4U) PROTEUS_PARAMETER_(t1) PROTEUS_PARAMETER_(t2) PROTEUS_PARAMETER_(t3) PROTEUS_PARAMETER_(t4)
+#define PROTEUS_FUNCTION_5_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5)                                                                            \
+  PROTEUS_HEAD_(r, f, 5U)                                                                                                                            \
+  PROTEUS_PARAMETER_(t1) PROTEUS_PARAMETER_(t2) PROTEUS_PARAMETER_(t3) PROTEUS_PARAMETER_(t4) PROTEUS_PARAMETER_(t5)
+#define PROTEUS_FUNCTION_6_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6)                                                                    \
+  PROTEUS_HEAD_(r, f, 6U)                                                                                                                            \
+  PROTEUS_PARAMETER_(t1) PROTEUS_PARAMETER_(t2) PROTEUS_PARAMETER_(t3) PROTEUS_PARAMETER_(t4) PROTEUS_PARAMETER_(t5) PROTEUS_PARAMETER_(t6)
+#define PROTEUS_FUNCTION_7_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6, t7, n7)                                                            \
+  PROTEUS_HEAD_(r, f, 7U)                                                                                                                            \
+  PROTEUS_PARAMETER_(t1)                                                                                                                             \
+  PROTEUS_PARAMETER_(t2) PROTEUS_PARAMETER_(t3) PROTEUS_PARAMETER_(t4) PROTEUS_PARAMETER_(t5) PROTEUS_PARAMETER_(t6) PROTEUS_PARAMETER_(t7)
+#define PROTEUS_FUNCTION_8_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6, t7, n7, t8, n8)                                                    \
+  PROTEUS_HEAD_(r, f, 8U)                                                                                                                            \
+  PROTEUS_PARAMETER_(t1)                                                                                                                             \
+  PROTEUS_PARAMETER_(t2) PROTEUS_PARAMETER_(t3) PROTEUS_PARAMETER_(t4) PROTEUS_PARAMETER_(t5) PROTEUS_PARAMETER_(t6) PROTEUS_PARAMETER_(t7)          \
+      PROTEUS_PARAMETER_(t8)
+
+#define PROTEUS_STRUCT_ENTRIES_(Type, FIELDS) +1U FIELDS(PROTEUS_COUNT_)
+#define PROTEUS_OPAQUE_ENTRIES_(Type)         +1U
+#define PROTEUS_STRUCT_(Type, FIELDS)                                                                                                                \
+  {PSK_STRUCT, 0U FIELDS(PROTEUS_COUNT_), PROTEUS_TYPE_SIZE_(Type) + PROTEUS_TEXT_CHECK_(#Type), 0U, #Type, ""}, FIELDS(PROTEUS_FIELD_)
+/* The spelled type of a field must be as large as the field. */
+#define PROTEUS_FIELD_(Type, field_type, field)                                                                                                      \
+  {PSK_FIELD,                                                                                                                                        \
+   0U,                                                                                                                                               \
+   PROTEUS_TYPE_SIZE_(field_type) + PROTEUS_TEXT_CHECK_(#field_type) + PROTEUS_TEXT_CHECK_(#field) +                                                 \
+       (0U * (uint32)NEXUS_SIZEOF(char[(NEXUS_SIZEOF(field_type) == NEXUS_SIZEOF(((Type *)0)->field)) ? 1 : -1])),                                   \
+   (uint32)NEXUS_OFFSETOF(Type, field),                                                                                                              \
+   #field,                                                                                                                                           \
+   #field_type},
+#define PROTEUS_OPAQUE_(Type) {PSK_OPAQUE, 0U, PROTEUS_TEXT_CHECK_(#Type), 0U, #Type, ""},
+
 /*
 The record is weak, so every translation unit may define it, and exported, so
 Proteus finds it by name in the image.
 */
+#define PROTEUS_RECORD_LINKAGE_ PROTEUS_PLUGIN_LINKAGE __attribute__((weak, visibility("default"), used))
+#define PROTEUS_DECLARATION_(Name, identifier_, major, minor, FUNCTIONS)                                                                             \
+  {(uint32)NEXUS_SIZEOF(proteus_interface_##Name), 0U FUNCTIONS(PROTEUS_COUNT_), PROTEUS_VERSION(major, minor, 0), identifier_}
+
+#if PROTEUS_SCHEMAS
+#  define PROTEUS_RECORD_(Name, identifier_, major, minor, FUNCTIONS, TYPES)                                                                         \
+    typedef char Name##SchemaSizeCheck[((0U FUNCTIONS(PROTEUS_ENTRIES_) TYPES(PROTEUS_STRUCT_ENTRIES_, PROTEUS_OPAQUE_ENTRIES_)) <=                  \
+                                        PROTEUS_INTERFACE_SCHEMA_ENTRIES_MAXIMUM)                                                                    \
+                                           ? 1                                                                                                       \
+                                           : -1];                                                                                                    \
+    typedef struct Name##InterfaceRecord {                                                                                                           \
+      ProteusInterfaceDeclaration declaration;                                                                                                       \
+      ProteusSchemaEntry          schema[1U FUNCTIONS(PROTEUS_ENTRIES_) TYPES(PROTEUS_STRUCT_ENTRIES_, PROTEUS_OPAQUE_ENTRIES_)];                    \
+    } Name##InterfaceRecord;                                                                                                                         \
+    PROTEUS_RECORD_LINKAGE_                                                                                                                          \
+    const Name##InterfaceRecord proteus_interface_##Name = /* NOLINT(misc-use-internal-linkage) */                                                   \
+        {PROTEUS_DECLARATION_(Name, identifier_, major, minor, FUNCTIONS),                                                                           \
+         {FUNCTIONS(PROTEUS_FUNCTION_) TYPES(PROTEUS_STRUCT_, PROTEUS_OPAQUE_){PSK_END, 0U, 0U, 0U, "", ""}}};
+#else
+#  define PROTEUS_RECORD_(Name, identifier_, major, minor, FUNCTIONS, TYPES)                                                                         \
+    typedef struct Name##InterfaceRecord {                                                                                                           \
+      ProteusInterfaceDeclaration declaration;                                                                                                       \
+    } Name##InterfaceRecord;                                                                                                                         \
+    PROTEUS_RECORD_LINKAGE_                                                                                                                          \
+    const Name##InterfaceRecord proteus_interface_##Name = /* NOLINT(misc-use-internal-linkage) */                                                   \
+        {PROTEUS_DECLARATION_(Name, identifier_, major, minor, FUNCTIONS)};
+#endif
+
 #define PROTEUS_INTERFACE_DEFINE(Name, identifier_, major, minor, FUNCTIONS, TYPES)                                                                  \
   typedef struct Name {                                                                                                                              \
     void *context;                                                                                                                                   \
@@ -219,9 +369,7 @@ Proteus finds it by name in the image.
   typedef char Name##NameLengthCheck[(NEXUS_SIZEOF(#Name) <= PROTEUS_INTERFACE_NAME_LENGTH_MAX + 1U) ? 1 : -1];                                      \
   typedef char Name##FunctionCountCheck[((0U FUNCTIONS(PROTEUS_COUNT_)) <= PROTEUS_INTERFACE_FUNCTIONS_MAXIMUM) ? 1 : -1];                           \
   typedef char Name##LayoutCheck[(NEXUS_SIZEOF(Name) == (1U FUNCTIONS(PROTEUS_COUNT_)) * NEXUS_SIZEOF(void *)) ? 1 : -1];                            \
-  PROTEUS_PLUGIN_LINKAGE __attribute__((weak, visibility("default"), used))                                                                          \
-  const ProteusInterfaceDeclaration proteus_interface_##Name = /* NOLINT(misc-use-internal-linkage) */                                               \
-      {(uint32)NEXUS_SIZEOF(ProteusInterfaceDeclaration), 0U FUNCTIONS(PROTEUS_COUNT_), PROTEUS_VERSION(major, minor, 0), identifier_};
+  PROTEUS_RECORD_(Name, identifier_, major, minor, FUNCTIONS, TYPES)
 /* NOLINTEND(bugprone-macro-parentheses) */
 
 /* ---------------------------------------------------------------------------- */

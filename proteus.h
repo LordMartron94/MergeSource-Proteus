@@ -96,7 +96,9 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_DISALLOWED_DEPENDENCY, 0U, 13U, library, facility)                                                                               \
   X(PROTEUS_LIBRARY_INVALID_CONTRACT, 0U, 14U, library, facility)                                                                                    \
   X(PROTEUS_LIBRARY_MISSING_INTERFACE, 0U, 15U, library, facility)                                                                                   \
-  X(PROTEUS_LIBRARY_INCOMPATIBLE_INTERFACE, 0U, 16U, library, facility)
+  X(PROTEUS_LIBRARY_INCOMPATIBLE_INTERFACE, 0U, 16U, library, facility)                                                                              \
+  X(PROTEUS_LIBRARY_SCHEMA_MISMATCH, 0U, 17U, library, facility)                                                                                     \
+  X(PROTEUS_LIBRARY_MISSING_SCHEMA, 0U, 18U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(ProteusError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -358,11 +360,11 @@ The macros are the documented form. A table of another type does not compile:
 pointers to unrelated types cannot be subtracted.
 */
 #define PROTEUS_PROVIDE(loader, Name, table)                                                                                                         \
-  ((void)NEXUS_SIZEOF((table) - (const Name *)0), proteus_plugin_loader_interface_provide((loader), &proteus_interface_##Name, (table)))
+  ((void)NEXUS_SIZEOF((table) - (const Name *)0), proteus_plugin_loader_interface_provide((loader), &proteus_interface_##Name.declaration, (table)))
 #define PROTEUS_REQUIRE(loader, Name, constraint, presence)                                                                                          \
-  proteus_plugin_loader_interface_require((loader), &proteus_interface_##Name, (constraint), (presence))
+  proteus_plugin_loader_interface_require((loader), &proteus_interface_##Name.declaration, (constraint), (presence))
 #define PROTEUS_BIND(loader, plugin, Name, table)                                                                                                    \
-  ((void)NEXUS_SIZEOF((table) - (Name *)0), proteus_plugin_loader_plugin_bind((loader), (plugin), &proteus_interface_##Name, (table)))
+  ((void)NEXUS_SIZEOF((table) - (Name *)0), proteus_plugin_loader_plugin_bind((loader), (plugin), &proteus_interface_##Name.declaration, (table)))
 
 /*
 Summary: offer an interface to the plugins loaded from now on.

@@ -21,7 +21,8 @@ boolean p_plugin_contract_string_validate(const char *string, uint_large capacit
 }
 
 /* Summary: copy and validate the record proteus_interface_<name> of the image. */
-static NexusError *p_plugin_declaration_read(PDynamicLibrary *library, const char *name, ProteusInterfaceDeclaration *out_declaration) {
+static NexusError *p_plugin_declaration_read(PDynamicLibrary *library, const char *name, ProteusInterfaceDeclaration *out_declaration,
+                                             PPluginSchema *out_schema) {
   char symbol[NEXUS_SIZEOF(PROTEUS_INTERFACE_SYMBOL_PREFIX) + PROTEUS_INTERFACE_NAME_LENGTH_MAX];
 
   NexusError *error;
@@ -45,7 +46,8 @@ static NexusError *p_plugin_declaration_read(PDynamicLibrary *library, const cha
   nexus_memory_bytes_copy(data, out_declaration, NEXUS_SIZEOF(*out_declaration));
 
   if (out_declaration->record_size != size || out_declaration->function_count > PROTEUS_INTERFACE_FUNCTIONS_MAXIMUM ||
-      !p_plugin_contract_string_validate(out_declaration->identifier, NEXUS_SIZEOF(out_declaration->identifier))) {
+      !p_plugin_contract_string_validate(out_declaration->identifier, NEXUS_SIZEOF(out_declaration->identifier)) ||
+      !p_plugin_schema_read(data, size, out_declaration->function_count, out_schema)) {
     return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_CONTRACT, "interface record '%s' is invalid", symbol);
   }
 
@@ -96,7 +98,7 @@ NexusError *p_plugin_contract_read(PDynamicLibrary *library, NexusDataList **out
       goto failure;
     }
 
-    error = p_plugin_declaration_read(library, record.name, &use.declaration);
+    error = p_plugin_declaration_read(library, record.name, &use.declaration, &use.schema);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       goto failure;

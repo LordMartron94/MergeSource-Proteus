@@ -36,6 +36,71 @@ PROTEUS_INTERFACE_DEFINE(PTestGreeter, "test.greeter", 1, P_TEST_GREETER_MINOR, 
 
 PROTEUS_INTERFACE_DEFINE(PTestClock, "test.clock", 1, 0, P_TEST_CLOCK_FUNCTIONS, PROTEUS_NO_TYPES)
 
+/*
+An interface with named types. A fixture built with P_CONTRACT_SHAPES requires
+it, and one further define makes its copy of the header differ from the host's.
+*/
+#ifdef P_CONTRACT_SCALAR_SIZE
+typedef double PTestScalar;
+#else
+typedef float PTestScalar;
+#endif
+
+#ifdef P_CONTRACT_FIELD_ORDER
+typedef struct PTestRect {
+  float height;
+  float width;
+} PTestRect;
+#elif defined(P_CONTRACT_FIELD_TYPE)
+typedef struct PTestRect {
+  int32 width;
+  float height;
+} PTestRect;
+#else
+typedef struct PTestRect {
+  float width;
+  float height;
+} PTestRect;
+#endif
+
+typedef struct PTestCanvas PTestCanvas;
+
+#ifdef P_CONTRACT_FIELD_TYPE
+#  define P_TEST_RECT_FIELDS(F) F(PTestRect, int32, width) F(PTestRect, float, height)
+#else
+/* The fields are listed in one order; their offsets come from the struct. */
+#  define P_TEST_RECT_FIELDS(F) F(PTestRect, float, width) F(PTestRect, float, height)
+#endif
+
+#ifdef P_CONTRACT_PARAMETER_TYPE
+#  define P_TEST_DRAW(F) F(void, draw, const PTestRect *, rect, int32, scale)
+#elif defined(P_CONTRACT_SPACING)
+/* Kept by hand: the same types as below, spaced differently. */
+#  define P_TEST_DRAW(F) F(void, draw, const PTestRect *, rect, PTestScalar, scale)
+#else
+#  define P_TEST_DRAW(F) F(void, draw, const PTestRect *, rect, PTestScalar, scale)
+#endif
+
+#ifdef P_CONTRACT_RETURN_TYPE
+#  define P_TEST_COUNT(F) F(uint32, count, PTestCanvas *, canvas)
+#elif defined(P_CONTRACT_PARAMETER_COUNT)
+#  define P_TEST_COUNT(F) F(int32, count, PTestCanvas *, canvas, int32, limit)
+#elif defined(P_CONTRACT_FUNCTION_NAME)
+#  define P_TEST_COUNT(F) F(int32, total, PTestCanvas *, canvas)
+#else
+#  define P_TEST_COUNT(F) F(int32, count, PTestCanvas *, canvas)
+#endif
+
+#define P_TEST_SHAPES_FUNCTIONS(F) P_TEST_DRAW(F) P_TEST_COUNT(F)
+
+#ifdef P_CONTRACT_UNLISTED_TYPE
+#  define P_TEST_SHAPES_TYPES(STRUCT, OPAQUE) STRUCT(PTestRect, P_TEST_RECT_FIELDS) OPAQUE(PTestScalar)
+#else
+#  define P_TEST_SHAPES_TYPES(STRUCT, OPAQUE) STRUCT(PTestRect, P_TEST_RECT_FIELDS) OPAQUE(PTestCanvas) OPAQUE(PTestScalar)
+#endif
+
+PROTEUS_INTERFACE_DEFINE(PTestShapes, "test.shapes", 1, 0, P_TEST_SHAPES_FUNCTIONS, P_TEST_SHAPES_TYPES)
+
 /* What imports_get reports about the functions the plugin was given. */
 #define P_TEST_LOG_WRITE_PRESENT 1
 #define P_TEST_LOG_FLUSH_PRESENT 2

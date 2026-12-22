@@ -50,6 +50,30 @@ extern boolean p_version_constraint_validate(const ProteusVersionConstraint *con
 /* Summary: TRUE when the version is acceptable to the constraint. */
 extern boolean p_version_constraint_check(const ProteusVersionConstraint *constraint, NexusSemanticVersion version);
 
+/* The schema entries behind a declaration, the ending one not counted. They are
+   borrowed bytes that need not be aligned; count 0 and entries NULL is a record
+   without a schema. */
+typedef struct PPluginSchema {
+  const byte *entries;
+  byte       *owned; /* entries, when this is a copy of its own. */
+  uint_large  count;
+} PPluginSchema;
+
+/* Summary: find and validate the schema of a record of record_size bytes, which
+   holds function_count functions. FALSE when the bytes are no schema. */
+extern boolean p_plugin_schema_read(const void *record, uint_large record_size, uint32 function_count, PPluginSchema *out_schema);
+/* Summary: an owned copy, released with p_plugin_schema_destroy. */
+extern PPluginSchema p_plugin_schema_copy(const PPluginSchema *schema);
+extern void          p_plugin_schema_destroy(PPluginSchema *schema);
+/* Summary: TRUE when both say the same of the first function_count functions and
+   of the structs both list. out_name is the first of them that differs. */
+extern boolean p_plugin_schema_match(const PPluginSchema *first, const PPluginSchema *second, uint32 function_count,
+                                     char out_name[PROTEUS_SCHEMA_TEXT_CAPACITY]);
+
+/* Summary: TRUE when every type is a scalar or listed, as pedantic_mode
+   requires. out_spelling is the first that is neither. */
+extern boolean p_plugin_schema_coverage_check(const PPluginSchema *schema, char out_spelling[PROTEUS_SCHEMA_TEXT_CAPACITY]);
+
 /* One interface use of a plugin, with the declaration it names. */
 typedef struct PPluginContractUse {
   uint32 direction;
@@ -57,6 +81,7 @@ typedef struct PPluginContractUse {
 
   ProteusVersionConstraint    constraint;
   ProteusInterfaceDeclaration declaration;
+  PPluginSchema               schema; /* In the image of the library. */
 } PPluginContractUse;
 
 /* Summary: TRUE when the string is not empty and ends within capacity bytes. */

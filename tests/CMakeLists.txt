@@ -175,9 +175,10 @@ endif()
 
 # --- CONTRACTS ---
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET proteus_sign)
 add_executable(proteus_contract_tests p_contract_tests.c)
 target_link_libraries(proteus_contract_tests PRIVATE MergeSource::Options Proteus::Proteus)
+target_compile_definitions(proteus_contract_tests PRIVATE PROTEUS_TEST_SEED_TEXT="${PROTEUS_TEST_SEED_TEXT}")
 set_target_properties(proteus_contract_tests PROPERTIES ENABLE_EXPORTS ON)
 
 function(proteus_contract_fixture name)
@@ -185,6 +186,13 @@ function(proteus_contract_fixture name)
     target_link_libraries(proteus_contract_${name} PRIVATE MergeSource::Options Proteus::PluginAPI)
     set_target_properties(proteus_contract_${name} PROPERTIES C_VISIBILITY_PRESET hidden)
     target_compile_definitions(proteus_contract_${name} PRIVATE ${ARGN})
+    # The hostile one stays unsigned: the tests rewrite copies of its bytes.
+    if(NOT "${name}" STREQUAL "hostile")
+        add_dependencies(proteus_contract_${name} proteus_sign)
+        add_custom_command(TARGET proteus_contract_${name} POST_BUILD
+            COMMAND "$<TARGET_FILE:proteus_sign>" "$<TARGET_FILE:proteus_contract_${name}>" "${PROTEUS_TEST_SEED}"
+            VERBATIM)
+    endif()
     add_dependencies(proteus_contract_tests proteus_contract_${name})
     string(TOUPPER "${name}" upper)
     target_compile_definitions(proteus_contract_tests PRIVATE
@@ -198,6 +206,16 @@ proteus_contract_fixture(needs_clock P_CONTRACT_NEEDS_CLOCK=1)
 proteus_contract_fixture(wants_clock P_CONTRACT_WANTS_CLOCK=1)
 proteus_contract_fixture(log_major P_CONTRACT_LOG_MAJOR=2)
 proteus_contract_fixture(bad_constraint P_CONTRACT_BAD_CONSTRAINT=1)
+proteus_contract_fixture(shapes P_CONTRACT_SHAPES=1)
+foreach(variant IN ITEMS spacing parameter_type return_type parameter_count function_name scalar_size field_order field_type unlisted_type)
+    string(TOUPPER "${variant}" upper)
+    proteus_contract_fixture(${variant} P_CONTRACT_SHAPES=1 P_CONTRACT_${upper}=1)
+endforeach()
+
+proteus_contract_fixture(no_schema P_CONTRACT_SHAPES=1 PROTEUS_SCHEMAS=0)
+
+proteus_contract_fixture(hostile P_CONTRACT_SHAPES=1)
+target_compile_definitions(proteus_contract_tests PRIVATE P_CONTRACT_MUTATED_PATH="${CMAKE_CURRENT_BINARY_DIR}/mutated.so")
 
 add_test(NAME proteus_contract COMMAND proteus_contract_tests)
 

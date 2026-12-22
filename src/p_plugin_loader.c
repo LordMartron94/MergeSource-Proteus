@@ -11,12 +11,14 @@
 /* An interface the host offers, with its copy of the host's table. */
 typedef struct PPluginProvidedInterface {
   ProteusInterfaceDeclaration declaration;
+  PPluginSchema               schema; /* Owned. */
   void                       *table;
 } PPluginProvidedInterface;
 
 /* An interface the host expects plugins to provide. */
 typedef struct PPluginRequiredInterface {
   ProteusInterfaceDeclaration declaration;
+  PPluginSchema               schema; /* Owned. */
   ProteusVersionConstraint    constraint;
   uint32                      presence;
 } PPluginRequiredInterface;
@@ -738,6 +740,11 @@ void proteus_plugin_loader_destroy(PPluginLoader *loader) {
 
   for (i = 0; i < nexus_data_list_length_get(loader->provided_interfaces); i++) {
     nexus_memory_deallocate(((PPluginProvidedInterface *)nexus_data_list_at(loader->provided_interfaces, i))->table);
+    p_plugin_schema_destroy(&((PPluginProvidedInterface *)nexus_data_list_at(loader->provided_interfaces, i))->schema);
+  }
+
+  for (i = 0; i < nexus_data_list_length_get(loader->required_interfaces); i++) {
+    p_plugin_schema_destroy(&((PPluginRequiredInterface *)nexus_data_list_at(loader->required_interfaces, i))->schema);
   }
 
   nexus_data_list_destroy(loader->provided_interfaces);
@@ -937,11 +944,18 @@ static uint_large p_plugin_table_size_get(uint32 function_count) {
   return ((uint_large)function_count + 1U) * NEXUS_SIZEOF(void *);
 }
 
-static void p_plugin_declaration_check(const ProteusInterfaceDeclaration *declaration) {
+/* Summary: assert a host's declaration and give the schema behind it. */
+static PPluginSchema p_plugin_declaration_check(const ProteusInterfaceDeclaration *declaration) {
+  PPluginSchema schema;
+
   NEXUS_PROGRAM_PRECONDITION(declaration != NULL, "declaration must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(declaration->function_count <= PROTEUS_INTERFACE_FUNCTIONS_MAXIMUM &&
                                  p_plugin_contract_string_validate(declaration->identifier, NEXUS_SIZEOF(declaration->identifier)),
                              "Invalid interface declaration.");
+  NEXUS_PROGRAM_PRECONDITION(p_plugin_schema_read(declaration, declaration->record_size, declaration->function_count, &schema),
+                             "Invalid interface schema.");
+
+  return schema;
 }
 
 static PPluginProvidedInterface *p_plugin_provided_find(const PPluginLoader *loader, const char *identifier) {
@@ -1019,6 +1033,50 @@ static NexusError *p_plugin_interface_check(const PPlugin *plugin, const char *i
                                      plugin->metadata.plugin_identifier, requirer, version_string, identifier);
 }
 
+/* Summary: what pedantic_mode requires of one schema, the host's or the
+   plugin's. */
+static NexusError *p_plugin_schema_pedantic_check(const PPlugin *plugin, const char *identifier, const PPluginSchema *schema, const char *owner) {
+  char spelling[PROTEUS_SCHEMA_TEXT_CAPACITY];
+
+  if (schema->entries == NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_MISSING_SCHEMA,
+                                       "plugin '%s' is refused: pedantic_mode requires the %s's schema of interface '%s'",
+                                       plugin->metadata.plugin_identifier, owner, identifier);
+  }
+
+  if (!p_plugin_schema_coverage_check(schema, spelling)) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_MISSING_SCHEMA,
+                                       "plugin '%s' is refused: pedantic_mode requires type '%s' in the %s's type list of interface '%s'",
+                                       plugin->metadata.plugin_identifier, spelling, owner, identifier);
+  }
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+/* Summary: hold the schema of the host against that of the plugin's use.
+   pedantic_mode requires both. */
+static NexusError *p_plugin_schema_check(const PPluginLoader *loader, const PPlugin *plugin, const PPluginContractUse *use,
+                                         const PPluginSchema *host_schema, uint32 host_function_count) {
+  char   name[PROTEUS_SCHEMA_TEXT_CAPACITY];
+  uint32 count = host_function_count < use->declaration.function_count ? host_function_count : use->declaration.function_count;
+
+  if (loader->config.pedantic_mode) {
+    NexusError *error = p_plugin_schema_pedantic_check(plugin, use->declaration.identifier, host_schema, "host");
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
+  }
+
+  if (host_schema->entries == NULL || use->schema.entries == NULL || p_plugin_schema_match(host_schema, &use->schema, count, name)) {
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_SCHEMA_MISMATCH,
+                                     "plugin '%s' is refused: the host declares '%s' of interface '%s' differently",
+                                     plugin->metadata.plugin_identifier, name, use->declaration.identifier);
+}
+
 /* Summary: hold what the host and the plugin require against what the other
    provides, before the image is loaded. */
 static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader, const PPlugin *plugin) {
@@ -1030,6 +1088,15 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
     const PPluginContractUse       *use = (const PPluginContractUse *)nexus_data_list_at_const(plugin->uses, i);
     const PPluginProvidedInterface *provided;
 
+    /* Every declaration of the plugin, used by this host or not. */
+    if (loader->config.pedantic_mode) {
+      error = p_plugin_schema_pedantic_check(plugin, use->declaration.identifier, &use->schema, "plugin");
+
+      if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+        return error;
+      }
+    }
+
     if (use->direction != PROTEUS_INTERFACE_REQUIRES) {
       continue;
     }
@@ -1040,6 +1107,14 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return error;
+    }
+
+    if (provided != NULL && p_version_constraint_check(&use->constraint, provided->declaration.version)) {
+      error = p_plugin_schema_check(loader, plugin, use, &provided->schema, provided->declaration.function_count);
+
+      if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+        return error;
+      }
     }
   }
 
@@ -1058,6 +1133,14 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return error;
+    }
+
+    if (use != NULL && p_version_constraint_check(&required->constraint, use->declaration.version)) {
+      error = p_plugin_schema_check(loader, plugin, use, &required->schema, required->declaration.function_count);
+
+      if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+        return error;
+      }
     }
   }
 
@@ -1111,10 +1194,11 @@ static void p_plugin_loader_bindings_clear(PPluginLoader *loader, const PPlugin 
 void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration, const void *table) {
   PPluginProvidedInterface *provided;
   PPluginProvidedInterface  added;
+  PPluginSchema             schema;
   void                     *copy;
 
   NEXUS_PROGRAM_PRECONDITION(loader != NULL && table != NULL, "Invalid interface arguments.");
-  p_plugin_declaration_check(declaration);
+  schema = p_plugin_declaration_check(declaration);
 
   copy = nexus_memory_allocate(p_plugin_table_size_get(declaration->function_count));
   nexus_memory_bytes_copy(table, copy, p_plugin_table_size_get(declaration->function_count));
@@ -1122,10 +1206,13 @@ void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const Proteu
 
   if (provided != NULL) {
     nexus_memory_deallocate(provided->table);
+    p_plugin_schema_destroy(&provided->schema);
     provided->declaration = *declaration;
+    provided->schema      = p_plugin_schema_copy(&schema);
     provided->table       = copy;
   } else {
     added.declaration = *declaration;
+    added.schema      = p_plugin_schema_copy(&schema);
     added.table       = copy;
     (void)nexus_data_list_append(loader->provided_interfaces, &added);
   }
@@ -1137,10 +1224,11 @@ void proteus_plugin_loader_interface_require(PPluginLoader *loader, const Proteu
                                              const ProteusVersionConstraint *constraint, uint32 presence) {
   PPluginRequiredInterface *required;
   PPluginRequiredInterface  added;
+  PPluginSchema             schema;
 
   NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(presence == PROTEUS_REQUIRED || presence == PROTEUS_OPTIONAL, "Unknown interface presence.");
-  p_plugin_declaration_check(declaration);
+  schema = p_plugin_declaration_check(declaration);
 
   nexus_memory_object_clear(added);
   added.declaration = *declaration;
@@ -1154,9 +1242,11 @@ void proteus_plugin_loader_interface_require(PPluginLoader *loader, const Proteu
     added.constraint.minimum = declaration->version;
   }
 
-  required = p_plugin_required_find(loader, declaration->identifier);
+  added.schema = p_plugin_schema_copy(&schema);
+  required     = p_plugin_required_find(loader, declaration->identifier);
 
   if (required != NULL) {
+    p_plugin_schema_destroy(&required->schema);
     *required = added;
   } else {
     (void)nexus_data_list_append(loader->required_interfaces, &added);
@@ -1170,6 +1260,7 @@ NexusError *proteus_plugin_loader_plugin_bind(PPluginLoader *loader, PPlugin *pl
   const PPluginRequiredInterface *required;
   const PPluginContractUse       *use = NULL;
   PPluginBinding                  binding;
+  PPluginSchema                   schema;
   NexusError                     *error;
   uint_large                      index;
   uint_large                      i;
@@ -1178,7 +1269,7 @@ NexusError *proteus_plugin_loader_plugin_bind(PPluginLoader *loader, PPlugin *pl
   NEXUS_PROGRAM_PRECONDITION(loader != NULL && plugin != NULL && out_table != NULL, "Invalid binding arguments.");
   NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
   NEXUS_PROGRAM_PRECONDITION(plugin->plugin_initialized, "plugin must be loaded");
-  p_plugin_declaration_check(declaration);
+  schema = p_plugin_declaration_check(declaration);
 
   required = p_plugin_required_find(loader, declaration->identifier);
   NEXUS_PROGRAM_PRECONDITION(required != NULL, "An interface is required before it is bound.");
@@ -1196,6 +1287,11 @@ NexusError *proteus_plugin_loader_plugin_bind(PPluginLoader *loader, PPlugin *pl
 
   error = p_plugin_interface_check(plugin, declaration->identifier, use != NULL ? &use->declaration : NULL, &required->constraint, required->presence,
                                    "host");
+
+  /* The declaration of the table being filled need not be the required one. */
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS && use != NULL && p_version_constraint_check(&required->constraint, use->declaration.version)) {
+    error = p_plugin_schema_check(loader, plugin, use, &schema, declaration->function_count);
+  }
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     p_plugin_error_log(loader, error);
@@ -1399,7 +1495,6 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   /*
   TODO:
   - Persistent publisher identity, key rotation and credential management.
-  - Function and struct schema validation.
   */
 
   /* --- LIBRARY LOADING --- */

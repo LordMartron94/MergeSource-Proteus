@@ -7,9 +7,28 @@ __attribute__((constructor)) static void p_contract_construct(void) {
   p_contract_tests_mark();
 }
 
+#ifdef P_CONTRACT_OLDER
+/*
+This one's log import and greeter export are each followed by pointers that are
+not NULL, so a copy that ran past either table shows.
+*/
+static struct {
+  PTestLog table;
+  void    *after[2];
+} p_contract_log_import = {{NULL, NULL}, {&p_contract_log_import, &p_contract_log_import}};
+#  define PTestLog_import p_contract_log_import.table
+#else
 PROTEUS_IMPORT_DEFINE(PTestLog);
+#endif
 #if defined(P_CONTRACT_NEEDS_CLOCK) || defined(P_CONTRACT_WANTS_CLOCK)
 PROTEUS_IMPORT_DEFINE(PTestClock);
+#endif
+
+#ifdef P_CONTRACT_SHAPES
+PROTEUS_IMPORT_DEFINE(PTestShapes);
+#  define P_CONTRACT_SHAPES_USE(R) R(PTestShapes, PROTEUS_REQUIRED, PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(1, 0, 0)))
+#else
+#  define P_CONTRACT_SHAPES_USE(R)
 #endif
 
 static int32 p_contract_greet(void *context, const char *name) {
@@ -61,7 +80,11 @@ static void p_contract_extra(void *context, int32 one, int32 two, int32 three, i
 
 PROTEUS_EXPORT_DEFINE(PTestGreeter) = {NULL, p_contract_greet, p_contract_imports_get, p_contract_extra};
 #elif defined(P_CONTRACT_OLDER)
-PROTEUS_EXPORT_DEFINE(PTestGreeter) = {NULL, p_contract_greet};
+static struct {
+  PTestGreeter table;
+  void        *after[2];
+} p_contract_greeter_export = {{NULL, p_contract_greet}, {&p_contract_greeter_export, &p_contract_greeter_export}};
+#  define PTestGreeter_export p_contract_greeter_export.table
 #else
 PROTEUS_EXPORT_DEFINE(PTestGreeter) = {NULL, p_contract_greet, p_contract_imports_get};
 #endif
@@ -70,6 +93,11 @@ static NexusError *p_contract_load(const ProteusState *state, void **out_user_da
   (void)state;
   NEXUS_PROGRAM_ASSERT(state == NULL, "a first load carries no state");
   NEXUS_PROGRAM_ASSERT(PTestLog_import.write != NULL, "imports are filled before load");
+
+#ifdef P_CONTRACT_OLDER
+  NEXUS_PROGRAM_ASSERT(p_contract_log_import.after[0] == &p_contract_log_import && p_contract_log_import.after[1] == &p_contract_log_import,
+                       "filling the imports stays within them");
+#endif
 
   *out_user_data = NULL;
 
@@ -101,7 +129,7 @@ static const ProteusPluginLifecycle p_contract_lifecycle = {p_contract_load, p_c
 #  define P_CONTRACT_LOG_CONSTRAINT PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(1, 0, 0))
 #endif
 
-#define P_CONTRACT_REQUIRES(R) R(PTestLog, PROTEUS_REQUIRED, P_CONTRACT_LOG_CONSTRAINT) P_CONTRACT_CLOCK(R)
+#define P_CONTRACT_REQUIRES(R) R(PTestLog, PROTEUS_REQUIRED, P_CONTRACT_LOG_CONSTRAINT) P_CONTRACT_CLOCK(R) P_CONTRACT_SHAPES_USE(R)
 #define P_CONTRACT_PROVIDES(P) P(PTestGreeter)
 
 PROTEUS_PLUGIN_DEFINE("Contract fixture", "proteus.test.contract", PROTEUS_VERSION(1, 0, 0), P_CONTRACT_REQUIRES, P_CONTRACT_PROVIDES,
