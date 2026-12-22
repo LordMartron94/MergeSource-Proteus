@@ -141,8 +141,9 @@ Description:
   use the plugin loader for configured admission checks before execution.
 Params: library  borrowed; caller retains ownership
 Errors:
-  NULL library asserts. Returns native-load errors or rejects a library
-  whose cleanup has begun. Does not retry through the source pathname.
+  NULL library asserts. Returns native-load errors, rejects a library whose
+  cleanup has begun, and refuses a snapshot alias that a resident image
+  already uses. Does not retry through the source pathname.
 Thread-safety: serialize operations; the host controls native loader state.
 */
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_load(PDynamicLibrary *library);

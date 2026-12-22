@@ -66,6 +66,8 @@ The low-level dynamic-library owner retains a Nexus executable snapshot, its
 read-only mapping and the platform loader state. Capture completes before ELF
 parsing. All plugin admission checks inspect this mapping, and Linux native
 loading uses only the snapshot's reserved `/proc/self/fd/<descriptor>` alias.
+The native loader matches that name against resident objects first, so a load is
+refused when a resident image already uses it.
 The original pathname is diagnostic information after capture.
 
 The signing and sealing tools pass no executable binding to the internal ELF

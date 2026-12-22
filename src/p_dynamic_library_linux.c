@@ -315,6 +315,7 @@ void p_dynamic_library_platform_deinitialize(PDynamicLibraryPlatformData *platfo
 }
 
 NexusError *p_dynamic_library_platform_load(PDynamicLibraryPlatformData *platform_data) {
+  void       *resident;
   const char *native_error;
 
   NEXUS_PROGRAM_PRECONDITION(platform_data != NULL, "platform_data must not be NULL");
@@ -323,7 +324,25 @@ NexusError *p_dynamic_library_platform_load(PDynamicLibraryPlatformData *platfor
     return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "Inspection-only library has no executable snapshot");
   }
 
+  /* The native loader matches names against resident objects before opening
+     the descriptor. A hit would execute an image other than the admitted one. */
   (void)dlerror();
+  resident     = dlopen(platform_data->load_path, RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+  native_error = dlerror();
+
+  if (resident != NULL) {
+    (void)dlclose(resident);
+
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE,
+                                       "cannot load library '%s': another resident image already uses its snapshot alias",
+                                       platform_data->library_path->buffer);
+  }
+
+  if (native_error != NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "cannot confirm snapshot alias for '%s': %s",
+                                       platform_data->library_path->buffer, native_error);
+  }
+
   platform_data->dl_file = dlopen(platform_data->load_path, RTLD_NOW | RTLD_LOCAL);
 
   if (platform_data->dl_file == NULL) {

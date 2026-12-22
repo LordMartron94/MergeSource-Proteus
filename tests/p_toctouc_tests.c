@@ -4,6 +4,7 @@
 #include <proteus_plugin_api.h>
 #include "../src/p_internal.h"
 #include "./p_toctouc_test_api.h"
+#include <dlfcn.h>
 
 #define P_TOCTOUC_CHECK(condition)                                                                                                                   \
   do {                                                                                                                                               \
@@ -166,7 +167,28 @@ int main(int argc, char **argv) {
     p_toctouc_error_check(nexus_filesystem_file_close(file));
   }
 
-  if (nexus_strings_string_equals(mode, "measure") || nexus_strings_string_equals(mode, "measure-large")) {
+  if (nexus_strings_string_equals(mode, "alias")) {
+    NexusPath        foreign_path = nexus_filesystem_path_create(argv[4]);
+    NexusFileHandle *foreign[8];
+
+    /* Leave a different image resident under the descriptor names that the
+       next snapshot can receive, then release those descriptors. */
+    for (i = 0; i < 8; i++) {
+      char alias[sizeof(p_toctouc_alias)];
+
+      p_toctouc_error_check(nexus_filesystem_file_open(&foreign_path, NFM_READ_BINARY, &foreign[i]));
+      (void)stbsp_snprintf(alias, (int)sizeof(alias), "/proc/self/fd/%d", (int)nexus_filesystem_file_descriptor_get(foreign[i]));
+      P_TOCTOUC_CHECK(dlopen(alias, RTLD_NOW | RTLD_LOCAL) != NULL);
+    }
+
+    for (i = 0; i < 8; i++) {
+      p_toctouc_error_check(nexus_filesystem_file_close(foreign[i]));
+    }
+
+    error = proteus_plugin_loader_plugin_load(loader, &path, &plugin);
+    P_TOCTOUC_CHECK(error->code != GLOBAL_NEXUS_ERROR_SUCCESS && plugin == NULL);
+    P_TOCTOUC_CHECK(p_toctouc_markers[1][1] == 0 && p_toctouc_markers[1][2] == 0);
+  } else if (nexus_strings_string_equals(mode, "measure") || nexus_strings_string_equals(mode, "measure-large")) {
     int64  elapsed[32][3];
     uint64 bytes = 0;
 
