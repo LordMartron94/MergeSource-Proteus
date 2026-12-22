@@ -19,7 +19,8 @@ load only its `/proc/self/fd` alias, with no fallback to the source path.
 ## Consequences
 
 - Each live image costs a file copy, memory-backed storage and a descriptor.
-  Capture has no size limit, and a source mounted `noexec` still loads.
+  Callers bound the accepted file size, and a source mounted `noexec` still
+  loads.
 - The native loader matches names before it opens a descriptor, so loading is
   refused when a resident image already uses the alias.
 - A descriptor stays reserved until a no-load probe confirms the image is gone.

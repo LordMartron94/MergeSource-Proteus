@@ -23,7 +23,7 @@ struct PDynamicLibrary {
   void *user_data;
 };
 
-NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusPath *path, PDynamicLibrary **out_library) {
+NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusPath *path, uint_large maximum_size, PDynamicLibrary **out_library) {
   PDynamicLibrary *library;
 
   NexusError *error;
@@ -35,6 +35,7 @@ NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusP
   NEXUS_PROGRAM_PRECONDITION(runtime != NULL, "runtime must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(path != NULL, "path must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(out_library != NULL, "out_library must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(maximum_size > 0U, "maximum_size must be greater than 0");
 
   *out_library = NULL;
 
@@ -55,7 +56,7 @@ NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusP
   /* Freeze bytes before any ELF inspection; the original path is diagnostic
      information after capture and is never a native loading source. */
 
-  error = nexus_filesystem_file_executable_snapshot_create(path, &library->snapshot);
+  error = nexus_filesystem_file_executable_snapshot_create(path, maximum_size, &library->snapshot);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto failure;

@@ -774,7 +774,9 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
 
   echo_debug(loader->runtime->log_context, "loading plugin from path '%s'", path->buffer);
 
-  error = proteus_dynamic_library_create(loader->runtime, path, &library);
+  error = proteus_dynamic_library_create(
+      loader->runtime, path, loader->config.maximum_image_size != 0U ? loader->config.maximum_image_size : PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM,
+      &library);
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     echo_error(loader->runtime->log_context, "failed to create plugin library for path '%s'", path->buffer);
     p_plugin_error_log(loader, error);
