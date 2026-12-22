@@ -1,0 +1,21 @@
+#pragma once
+
+#include <nexus.h>
+#include <proteus_plugin_api.h>
+
+/* The interfaces the replacement host publishes. */
+
+#define P_TEST_JOURNAL_FUNCTIONS(F) F(void, note, const char *, event)
+PROTEUS_INTERFACE_DEFINE(PTestJournal, "test.journal", 1, 0, P_TEST_JOURNAL_FUNCTIONS, PROTEUS_NO_TYPES)
+
+#define P_TEST_COUNTER_FUNCTIONS(F) F(int32, build) F(int32, add, int32, amount)
+PROTEUS_INTERFACE_DEFINE(PTestCounter, "test.counter", 1, 0, P_TEST_COUNTER_FUNCTIONS, PROTEUS_NO_TYPES)
+
+/* Optional to the host, and only some builds provide it. */
+#define P_TEST_EXTRA_FUNCTIONS(F) F(int32, answer)
+PROTEUS_INTERFACE_DEFINE(PTestExtra, "test.extra", 1, 0, P_TEST_EXTRA_FUNCTIONS, PROTEUS_NO_TYPES)
+
+/* Exported by the test host; the fixtures' constructors call it. */
+extern void p_replacement_tests_mark(void);
+/* And their destructors this, when the image leaves the process. */
+extern void p_replacement_tests_unmapped_mark(void);

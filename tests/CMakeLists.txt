@@ -202,3 +202,37 @@ proteus_contract_fixture(bad_constraint P_CONTRACT_BAD_CONSTRAINT=1)
 add_test(NAME proteus_contract COMMAND proteus_contract_tests)
 
 endif()
+
+# --- REPLACEMENT ---
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+add_executable(proteus_replacement_tests p_replacement_tests.c)
+target_link_libraries(proteus_replacement_tests PRIVATE MergeSource::Options Proteus::Proteus)
+set_target_properties(proteus_replacement_tests PROPERTIES ENABLE_EXPORTS ON)
+
+function(proteus_replacement_fixture name build)
+    add_library(proteus_replacement_${name} SHARED fixtures/p_replacement.c)
+    target_link_libraries(proteus_replacement_${name} PRIVATE MergeSource::Options Proteus::PluginAPI)
+    set_target_properties(proteus_replacement_${name} PROPERTIES C_VISIBILITY_PRESET hidden)
+    target_compile_definitions(proteus_replacement_${name} PRIVATE P_REPLACEMENT_BUILD=${build} ${ARGN})
+    add_dependencies(proteus_replacement_tests proteus_replacement_${name})
+    string(TOUPPER "${name}" upper)
+    target_compile_definitions(proteus_replacement_tests PRIVATE
+        P_REPLACEMENT_${upper}_PATH="$<TARGET_FILE:proteus_replacement_${name}>")
+endfunction()
+
+proteus_replacement_fixture(stateless_1 1 P_REPLACEMENT_STATELESS=1 P_REPLACEMENT_EXTRA=1)
+proteus_replacement_fixture(fail_load 3 P_REPLACEMENT_STATELESS=1 P_REPLACEMENT_FAIL_LOAD=1)
+proteus_replacement_fixture(stateless_2 2 P_REPLACEMENT_STATELESS=1)
+proteus_replacement_fixture(stateful_1 1)
+proteus_replacement_fixture(stateful_2 2)
+proteus_replacement_fixture(fail_suspend 1 P_REPLACEMENT_FAIL_SUSPEND=1)
+proteus_replacement_fixture(bad_state 1 P_REPLACEMENT_BAD_STATE=1)
+proteus_replacement_fixture(fail_unload 1 P_REPLACEMENT_STATELESS=1 P_REPLACEMENT_FAIL_UNLOAD=1)
+proteus_replacement_fixture(stranger 5 P_REPLACEMENT_IDENTIFIER="proteus.test.stranger")
+proteus_replacement_fixture(fail_resume 3 P_REPLACEMENT_FAIL_RESUME=1)
+proteus_replacement_fixture(other_state 4 P_REPLACEMENT_STATE_VERSION=2U)
+
+add_test(NAME proteus_replacement COMMAND proteus_replacement_tests)
+
+endif()

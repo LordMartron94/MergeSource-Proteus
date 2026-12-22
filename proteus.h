@@ -96,7 +96,9 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_DISALLOWED_DEPENDENCY, 0U, 13U, library, facility)                                                                               \
   X(PROTEUS_LIBRARY_INVALID_CONTRACT, 0U, 14U, library, facility)                                                                                    \
   X(PROTEUS_LIBRARY_MISSING_INTERFACE, 0U, 15U, library, facility)                                                                                   \
-  X(PROTEUS_LIBRARY_INCOMPATIBLE_INTERFACE, 0U, 16U, library, facility)
+  X(PROTEUS_LIBRARY_INCOMPATIBLE_INTERFACE, 0U, 16U, library, facility)                                                                              \
+  X(PROTEUS_LIBRARY_PLUGIN_FAILED, 0U, 17U, library, facility)                                                                                       \
+  X(PROTEUS_LIBRARY_REPLACEMENT_REFUSED, 0U, 18U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(ProteusError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -233,6 +235,8 @@ Fields:
   security_policy.require_signature     demands a trusted signer's signature
   security_policy.require_trusted_hash  demands a trusted hash
   security_policy.allow_noexec_source   FALSE refuses files on noexec mounts
+  security_policy.allow_downgrade       lets a replacement have a lower version
+    than the running plugin
   maximum_image_size  bytes; 0 selects PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM
 */
 typedef struct PPluginLoaderConfiguration {
@@ -244,6 +248,7 @@ typedef struct PPluginLoaderConfiguration {
     boolean require_signature;
     boolean require_trusted_hash;
     boolean allow_noexec_source;
+    boolean allow_downgrade;
   } security_policy;
 
   uint_large maximum_image_size;
@@ -414,6 +419,35 @@ extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_bind(PPluginLoad
 
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin);
+/*
+Summary: exchange a loaded plugin for another image of the same plugin.
+Description:
+  The successor is admitted and checked as a load is, while the old plugin runs.
+  A plugin with suspend then suspends; the successor loads from a copy of its
+  state, takes over the bound tables, and the old plugin unloads. A successor
+  that fails to load leaves the old plugin to resume.
+Params:
+  loader  borrowed; owner of the plugin
+  plugin  borrowed; loaded. The handle stays valid and answers for the successor.
+  path    borrowed; the successor, which may be where the plugin was loaded from
+Ownership: tables bound to the plugin are overwritten with the successor's.
+Returns:
+  success once the successor is in service, even when the old plugin's unload
+  fails: that is logged, and its image stays until loader destruction.
+  On PLUGIN_FAILED the old plugin could not resume: its tables are zeroed and
+  only proteus_plugin_loader_plugin_destroy is valid. Every other error leaves
+  the old plugin running and its tables untouched:
+    a load's own refusals
+    REPLACEMENT_REFUSED  another plugin identifier, or suspend failed
+    REJECTED_VERSION     also an older version without allow_downgrade
+    LOAD_FAILURE         also the successor's load failing, which is how a state
+                         version it does not know is refused
+Errors:
+  NULL arguments, or a foreign, unloaded or failed plugin, assert.
+Thread-safety: serialize operations on a loader, and keep every call into the
+  plugin finished for the duration.
+*/
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_replace(PPluginLoader *loader, PPlugin *plugin, const NexusPath *path);
 /*
 Summary: deinitialize a plugin and release it.
 Params:
