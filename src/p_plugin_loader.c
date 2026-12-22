@@ -56,6 +56,15 @@ static boolean p_plugin_string_validate(const char *string, uint_large capacity)
   return FALSE;
 }
 
+/* Summary: TRUE when the root cause of a forwarded failure is a resident image. */
+static boolean p_plugin_residency_check(const NexusError *error) {
+  while (error->code == GLOBAL_NEXUS_ERROR_FORWARD && error->contained_error != NULL) {
+    error = error->contained_error;
+  }
+
+  return error->code == GLOBAL_PROTEUS_LIBRARY_RESIDENT;
+}
+
 static void p_plugin_error_log(PPluginLoader *loader, NexusError *error) {
   char buffer[512];
 
@@ -541,7 +550,12 @@ void proteus_plugin_loader_destroy(PPluginLoader *loader) {
     NexusError *error;
 
     error = p_plugin_library_release(plugin);
-    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+
+    /* A resident image keeps its library and snapshot until process exit, so
+       that its descriptor alias cannot be reused. */
+    if (p_plugin_residency_check(error)) {
+      echo_warning(loader->runtime->log_context, "plugin '%s' stays resident until process exit", plugin->metadata.plugin_identifier);
+    } else if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       NEXUS_PROGRAM_PANIC_ERROR(error);
     }
 
@@ -1000,6 +1014,18 @@ NexusError *proteus_plugin_loader_plugin_destroy(PPluginLoader *loader, PPlugin 
   NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
 
   error = proteus_plugin_loader_plugin_unload(loader, plugin);
+
+  /* Only the native unload reports residency, after deinitialization succeeded.
+     The loader takes over the cleanup so the caller is not held by it. */
+  if (p_plugin_residency_check(error)) {
+    plugin->next_pending_cleanup = loader->pending_cleanup;
+    loader->pending_cleanup      = plugin;
+
+    loader->plugin_count--;
+
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return NEXUS_PROGRAM_ERRORS_FORWARD(error);
   }

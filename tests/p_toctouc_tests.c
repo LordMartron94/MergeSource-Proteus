@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
   uint64                     mapped_size;
   ProteusPluginMetadata      metadata;
   ProteusPluginSignature     signature;
-  byte                       seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = "0123456789abcdef0123456789abcdef";
+  byte                       seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = PROTEUS_TEST_SEED_TEXT;
   byte                       public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
   uint32                     before = 0;
   uint32                     after  = 0;
@@ -165,6 +165,26 @@ int main(int argc, char **argv) {
     p_toctouc_error_check(nexus_filesystem_file_open(&path, NFM_READ_BINARY_PLUS, &file));
     p_toctouc_error_check(nexus_filesystem_file_write_at(file, &bad_signature, 1, offset));
     p_toctouc_error_check(nexus_filesystem_file_close(file));
+  }
+
+  if (nexus_strings_string_equals(mode, "pinned-loader") || nexus_strings_string_equals(mode, "pinned-callback")) {
+    error = proteus_plugin_loader_plugin_load(loader, &path, &plugin);
+
+    if (nexus_strings_string_equals(mode, "pinned-loader")) {
+      p_toctouc_error_check(error);
+      p_toctouc_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
+      P_TOCTOUC_CHECK(p_toctouc_markers[2][1] == 1);
+    } else {
+      P_TOCTOUC_CHECK(error->code != GLOBAL_NEXUS_ERROR_SUCCESS && plugin == NULL);
+    }
+
+    /* The loader must be destroyable although the image stays resident. */
+    proteus_plugin_loader_destroy(loader);
+    proteus_runtime_destroy(runtime);
+    p_toctouc_error_check(echo_runtime_close(echo));
+    echo_runtime_destroy(echo);
+
+    return 0;
   }
 
   if (nexus_strings_string_equals(mode, "alias")) {

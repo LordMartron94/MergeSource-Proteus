@@ -92,6 +92,13 @@ if(PROTEUS_BUILD_TESTS)
         endif()
     endif()
 
+    # Public test data shared by the example and the tests, never a deployment
+    # credential.
+    set(PROTEUS_TEST_SEED_TEXT "0123456789abcdef0123456789abcdef")
+    set(PROTEUS_TEST_SEED "${CMAKE_CURRENT_BINARY_DIR}/test-seed")
+    file(WRITE "${PROTEUS_TEST_SEED}" "${PROTEUS_TEST_SEED_TEXT}")
+    file(CHMOD "${PROTEUS_TEST_SEED}" PERMISSIONS OWNER_READ OWNER_WRITE)
+
     add_subdirectory(example_plugins/hello_world)
     add_subdirectory(tests)
 endif()

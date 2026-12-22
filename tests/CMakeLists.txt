@@ -17,6 +17,7 @@ endif()
 
 target_compile_definitions(proteus_test PRIVATE
     PROTEUS_TEST_PLUGIN_PATH="$<TARGET_FILE:proteus_test_hello_world>"
+    PROTEUS_TEST_SEED_TEXT="${PROTEUS_TEST_SEED_TEXT}"
 )
 
 add_test(
@@ -24,10 +25,6 @@ add_test(
     COMMAND proteus_test
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET proteus_sign)
-# This seed is public test data, never a deployment credential.
-set(PROTEUS_TEST_SEED "${CMAKE_CURRENT_BINARY_DIR}/test-seed")
-file(WRITE "${PROTEUS_TEST_SEED}" "0123456789abcdef0123456789abcdef")
-file(CHMOD "${PROTEUS_TEST_SEED}" PERMISSIONS OWNER_READ OWNER_WRITE)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 add_library(proteus_toctouc_interposer SHARED p_toctouc_interposer.c)
@@ -37,7 +34,7 @@ add_library(proteus_toctouc_dependency SHARED fixtures/p_dependency.c)
 target_link_libraries(proteus_toctouc_dependency PRIVATE MergeSource::Options Nexus::Nexus)
 set_target_properties(proteus_toctouc_dependency PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/origin")
 
-foreach(variant IN ITEMS a b fail pinned origin absolute large)
+foreach(variant IN ITEMS a b fail pinned pinned_fail origin absolute large)
     add_library(proteus_toctouc_${variant} SHARED fixtures/p_fixture.c)
     target_link_libraries(proteus_toctouc_${variant} PRIVATE MergeSource::Options Proteus::PluginAPI)
     set_target_properties(proteus_toctouc_${variant} PROPERTIES
@@ -48,7 +45,10 @@ foreach(variant IN ITEMS a b fail pinned origin absolute large)
     else()
         target_compile_definitions(proteus_toctouc_${variant} PRIVATE P_FIXTURE_ID=1)
     endif()
-    if(variant STREQUAL "fail")
+    if(variant STREQUAL "pinned_fail")
+        target_compile_definitions(proteus_toctouc_${variant} PRIVATE P_FIXTURE_FAIL=1)
+        target_link_options(proteus_toctouc_${variant} PRIVATE "-Wl,-z,nodelete")
+    elseif(variant STREQUAL "fail")
         target_compile_definitions(proteus_toctouc_${variant} PRIVATE P_FIXTURE_FAIL=1)
     elseif(variant STREQUAL "large")
         target_compile_definitions(proteus_toctouc_${variant} PRIVATE P_FIXTURE_LARGE=1)
@@ -76,12 +76,13 @@ endforeach()
 
 add_executable(proteus_toctouc_tests p_toctouc_tests.c)
 target_link_libraries(proteus_toctouc_tests PRIVATE MergeSource::Options Proteus::Proteus)
+target_compile_definitions(proteus_toctouc_tests PRIVATE PROTEUS_TEST_SEED_TEXT="${PROTEUS_TEST_SEED_TEXT}")
 set_target_properties(proteus_toctouc_tests PROPERTIES ENABLE_EXPORTS ON)
 add_dependencies(proteus_toctouc_tests proteus_toctouc_interposer
-    proteus_toctouc_a proteus_toctouc_b proteus_toctouc_fail proteus_toctouc_pinned
+    proteus_toctouc_a proteus_toctouc_b proteus_toctouc_fail proteus_toctouc_pinned proteus_toctouc_pinned_fail
     proteus_toctouc_origin proteus_toctouc_absolute proteus_toctouc_large)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/toctouc-manifest.json" CONTENT
-"{\"driver\":\"$<TARGET_FILE:proteus_toctouc_tests>\",\"interposer\":\"$<TARGET_FILE:proteus_toctouc_interposer>\",\"a\":\"$<TARGET_FILE:proteus_toctouc_a>\",\"b\":\"$<TARGET_FILE:proteus_toctouc_b>\",\"fail\":\"$<TARGET_FILE:proteus_toctouc_fail>\",\"pinned\":\"$<TARGET_FILE:proteus_toctouc_pinned>\",\"origin\":\"$<TARGET_FILE:proteus_toctouc_origin>\",\"absolute\":\"$<TARGET_FILE:proteus_toctouc_absolute>\",\"large\":\"$<TARGET_FILE:proteus_toctouc_large>\",\"dependency\":\"$<TARGET_FILE:proteus_toctouc_dependency>\"}\n")
+"{\"driver\":\"$<TARGET_FILE:proteus_toctouc_tests>\",\"interposer\":\"$<TARGET_FILE:proteus_toctouc_interposer>\",\"a\":\"$<TARGET_FILE:proteus_toctouc_a>\",\"b\":\"$<TARGET_FILE:proteus_toctouc_b>\",\"fail\":\"$<TARGET_FILE:proteus_toctouc_fail>\",\"pinned\":\"$<TARGET_FILE:proteus_toctouc_pinned>\",\"pinned_fail\":\"$<TARGET_FILE:proteus_toctouc_pinned_fail>\",\"origin\":\"$<TARGET_FILE:proteus_toctouc_origin>\",\"absolute\":\"$<TARGET_FILE:proteus_toctouc_absolute>\",\"large\":\"$<TARGET_FILE:proteus_toctouc_large>\",\"dependency\":\"$<TARGET_FILE:proteus_toctouc_dependency>\"}\n")
 add_test(NAME proteus_toctouc COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/toctouc.py"
     "${CMAKE_CURRENT_BINARY_DIR}/toctouc-manifest.json")
 set_tests_properties(proteus_toctouc PROPERTIES TIMEOUT 180)

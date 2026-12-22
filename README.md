@@ -60,6 +60,7 @@ caller-owned `EchoRuntime`, then destroy Proteus before destroying Echo.
 	- The hash mechanism does not ultimately prevent malicious code from executing if the plugin-author wrote it, however, it does prevent malicious code being injected in the binary without altering the hash.
 - Potential "complete" plugin runtime isolation 
 	- Configurable per-plugin so clients can choose to load trusted plugins in the same runtime and isolate others
+
 ## Executable snapshots on Linux
 
 Creating a dynamic library captures the candidate into a sealed executable
@@ -85,7 +86,12 @@ A successful native close may leave an image resident, for example with
 `NODELETE` or outstanding native references. Proteus probes retirement before
 releasing its alias. Unload/destruction returns an error and retains ownership
 while residency is unresolved; callers must retain the library/runtime and
-retry cleanup. Some pinned images require ownership until process exit.
+retry cleanup. A pinned image stays resident until process exit; the plugin
+loader takes over such a plugin on destruction and keeps its snapshot.
+
+Capture reads the whole file into memory before any admission check and has no
+size limit, so restrict who can write to plugin directories. A `noexec` mount
+does not stop a plugin from loading.
 
 The regression suite uses a public test-only signing seed. It is not a
 publisher credential and must never be used to sign deployment artifacts.

@@ -224,7 +224,7 @@ NexusError *proteus_dynamic_library_symbol_get(PDynamicLibrary *library, const c
   *out_data = NULL;
 
   if (library->destroying || library->unload_pending || library->platform_data == NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_SYMBOL_FAILURE, "Library destruction has begun");
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_SYMBOL_FAILURE, "Library cleanup has begun");
   }
 
   return p_dynamic_library_platform_symbol_get(library->platform_data, symbol, out_data);

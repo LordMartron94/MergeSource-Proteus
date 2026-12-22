@@ -22,7 +22,7 @@ def main():
     cases = ['normal', 'rename', 'symlink', 'overwrite', 'hardlink', 'truncate', 'grow',
              'remove', 'split', 'reject', 'invalid', 'signature', 'map', 'load', 'close',
              'probe', 'unmap', 'file-close', 'callback', 'callback-close', 'cache',
-             'pinned', 'origin', 'absolute', 'inspection', 'alias', 'measure', 'measure-large']
+             'pinned', 'origin', 'absolute', 'inspection', 'alias', 'pinned-loader', 'pinned-callback', 'measure', 'measure-large']
     if args.baseline_library_dir:
         cases = ['baseline-rename', 'measure', 'measure-large']
     barrier_cases = {'rename', 'symlink', 'overwrite', 'hardlink', 'truncate', 'grow', 'remove', 'split', 'baseline-rename'}
@@ -35,6 +35,10 @@ def main():
                 reference = manifest['fail']
             elif case in ('pinned', 'origin', 'absolute'):
                 reference = manifest[case]
+            elif case == 'pinned-loader':
+                reference = manifest['pinned']
+            elif case == 'pinned-callback':
+                reference = manifest['pinned_fail']
             elif case == 'measure-large':
                 reference = manifest['large']
             shutil.copyfile(reference, candidate)

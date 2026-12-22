@@ -84,5 +84,5 @@ allowed only after retirement is confirmed; pinned images keep their alias.
 
 Dependencies remain the native loader's responsibility and are outside the
 snapshot's authentication boundary. Source-directory `$ORIGIN` semantics do
-not survive snapshot loading. See proposed decision
-[0001](adr/0001-immutable-admission-image.md) for alternatives and limits.
+not survive snapshot loading. See
+[0001](docs/adr/0001-immutable-admission-image.md) for alternatives and limits.

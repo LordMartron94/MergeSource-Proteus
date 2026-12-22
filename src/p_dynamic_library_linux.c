@@ -384,8 +384,7 @@ NexusError *p_dynamic_library_platform_unload(PDynamicLibraryPlatformData *platf
   if (resident != NULL) {
     platform_data->dl_file = resident;
 
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE,
-                                       "library '%s' remains resident; executable snapshot ownership is retained",
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_RESIDENT, "library '%s' remains resident; executable snapshot ownership is retained",
                                        platform_data->library_path->buffer);
   }
 

@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
     const void            *data;
     uint_large             size;
     ProteusPluginSignature signature;
-    byte                   seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = "0123456789abcdef0123456789abcdef";
+    byte                   seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = PROTEUS_TEST_SEED_TEXT;
     byte                   public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
 
     p_test_error_check(proteus_dynamic_library_create(runtime, &reference_path, &reference));
@@ -69,6 +69,23 @@ int main(int argc, char **argv) {
     p_test_error_check(nexus_signature_ed25519_public_key_get(seed, public_key));
     NEXUS_PROGRAM_PRECONDITION(nexus_memory_bytes_equal(signature.public_key, public_key, NEXUS_SIZEOF(public_key)), "test signer");
     proteus_plugin_loader_trusted_signer_add(loader, public_key, metadata.plugin_identifier);
+
+    /* The trusted digest comes from the artifact under test, so first show that
+       the check rejects a digest that does not match it. */
+    {
+      byte      wrong_hash[NEXUS_HASH_SHA256_SIZE];
+      NexusPath candidate = nexus_filesystem_path_create(PROTEUS_TEST_PLUGIN_PATH);
+
+      nexus_memory_bytes_copy(metadata.sha256_hash_integrity, wrong_hash, NEXUS_SIZEOF(wrong_hash));
+      wrong_hash[0] = (byte)(wrong_hash[0] + 1U);
+      proteus_plugin_loader_trusted_hash_add(loader, wrong_hash, metadata.plugin_identifier, metadata.plugin_version);
+
+      NEXUS_PROGRAM_PRECONDITION(proteus_plugin_loader_plugin_load(loader, &candidate, &plugin)->code != GLOBAL_NEXUS_ERROR_SUCCESS,
+                                 "untrusted digest must be rejected");
+      NEXUS_PROGRAM_PRECONDITION(proteus_plugin_loader_trusted_hash_remove(loader, wrong_hash, metadata.plugin_identifier, metadata.plugin_version),
+                                 "wrong digest must be registered");
+    }
+
     proteus_plugin_loader_trusted_hash_add(loader, metadata.sha256_hash_integrity, metadata.plugin_identifier, metadata.plugin_version);
     p_test_error_check(proteus_dynamic_library_destroy(reference));
   }

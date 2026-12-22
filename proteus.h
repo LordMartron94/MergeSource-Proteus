@@ -89,7 +89,8 @@ extern EchoContext *proteus_runtime_echo_context_get(ProteusRuntime *runtime);
   X(PROTEUS_LIBRARY_SYMBOL_FAILURE, 0U, 6U, library, facility)                                                                                       \
   X(PROTEUS_LIBRARY_INVALID_TRUSTED_HASH, 0U, 7U, library, facility)                                                                                 \
   X(PROTEUS_LIBRARY_INVALID_SIGNATURE, 0U, 8U, library, facility)                                                                                    \
-  X(PROTEUS_LIBRARY_INVALID_SIGNER_KEY, 0U, 9U, library, facility)
+  X(PROTEUS_LIBRARY_INVALID_SIGNER_KEY, 0U, 9U, library, facility)                                                                                   \
+  X(PROTEUS_LIBRARY_RESIDENT, 0U, 10U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(NoesisLaurenError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -118,7 +119,7 @@ Errors:
   structural-validation errors without executing candidate code.
 Thread-safety:
   Serialize operations on an image; distinct images may be used separately.
-See: adr/0001-immutable-admission-image
+See: docs/adr/0001-immutable-admission-image
 */
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusPath *path, PDynamicLibrary **out_library);
 /*
@@ -128,8 +129,9 @@ Ownership:
   Success consumes library. Failure retains it and its borrowed runtime for
   cleanup retries only. Never free either while cleanup remains pending.
 Errors:
-  NULL library asserts. Returns native-retirement, unmap or close errors.
-  A resident/pinned native image may require ownership until process exit.
+  NULL library asserts. The root cause is RESIDENT while the image stays
+  loaded, which a pinned image does until process exit; otherwise returns native-retirement,
+  unmap or close errors.
 Thread-safety: caller must quiesce image users and serialize cleanup.
 */
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_destroy(PDynamicLibrary *library);
@@ -159,13 +161,37 @@ Ownership:
   Failure preserves snapshot ownership. Keep library and runtime alive and
   retry unload/destruction; load and symbol access reject pending cleanup.
 Errors:
-  NULL library asserts. Returns unload failure on native errors, unresolved
-  retirement or pinned residency. Pinned images can persist until exit.
+  NULL library asserts. The root cause is RESIDENT while the image stays
+  loaded, which a pinned image does until process exit; returns unload failure on native
+  errors or an unconfirmed retirement.
 Thread-safety: caller must quiesce image users and serialize cleanup.
 */
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_unload(PDynamicLibrary *library);
 
+/*
+Summary: resolve a symbol in the loaded native image.
+Params:
+  library   borrowed
+  symbol    borrowed for the call
+  out_data  out; NULL on failure
+Ownership: *out_data is borrowed until the library is unloaded.
+Errors:
+  NULL library, symbol or out_data assert. Returns SYMBOL_FAILURE when
+  cleanup is pending or the symbol cannot be resolved.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_symbol_get(PDynamicLibrary *library, const char *symbol, void **out_data);
+/*
+Summary: locate a symbol in the frozen image bytes without executing them.
+Params:
+  library   borrowed
+  symbol    borrowed for the call
+  out_data  out; NULL on failure
+  out_size  out; zero on failure
+Ownership: *out_data is borrowed until the library is destroyed.
+Errors:
+  NULL library, symbol, out_data or out_size assert. Returns SYMBOL_FAILURE
+  once destruction has begun or when the symbol cannot be located.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_symbol_inspect(PDynamicLibrary *library, const char *symbol, const void **out_data,
                                                                           uint_large *out_size);
 
@@ -197,7 +223,18 @@ typedef struct PPluginLoaderConfiguration {
 typedef struct PPlugin PPlugin;
 
 extern PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoaderConfiguration configuration);
-extern void           proteus_plugin_loader_destroy(PPluginLoader *loader);
+/*
+Summary: release a loader and retry any pending plugin cleanup.
+Params: loader  consumed
+Ownership:
+  An image that is still resident is kept, with its snapshot, until process
+  exit.
+Errors:
+  NULL loader or an undestroyed plugin asserts. Pending cleanup that fails for
+  any reason other than residency panics.
+Thread-safety: exclusive access to the loader.
+*/
+extern void proteus_plugin_loader_destroy(PPluginLoader *loader);
 
 extern void proteus_plugin_loader_trusted_hash_add(PPluginLoader *loader, const byte trusted_sha256_hash[NEXUS_HASH_SHA256_SIZE],
                                                    const char *plugin_identifier, NexusSemanticVersion plugin_version);
@@ -229,6 +266,19 @@ extern void    proteus_plugin_loader_trusted_signers_clear(PPluginLoader *loader
 
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin);
+/*
+Summary: deinitialize a plugin and release it.
+Params:
+  loader  borrowed; owner of the plugin
+  plugin  consumed on success, retained on failure
+Ownership:
+  A resident image does not fail destruction: the loader takes over the plugin
+  and keeps its snapshot, at most until process exit.
+Errors:
+  NULL arguments or a foreign plugin assert. Returns deinitialization, unload
+  or release errors.
+Thread-safety: serialize operations on a loader.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_destroy(PPluginLoader *loader, PPlugin *plugin);
 extern ProteusPluginMetadata       proteus_plugin_loader_plugin_metadata_get(PPluginLoader *loader, PPlugin *plugin);
 
