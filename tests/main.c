@@ -2,6 +2,7 @@
 #include <echo.h>
 
 #include <proteus.h>
+#include <proteus_plugin_api.h>
 
 static void p_test_error_check(NexusError *error) {
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
@@ -49,10 +50,28 @@ int main(int argc, char **argv) {
 
   loader = proteus_plugin_loader_create(runtime, config);
 
-  p_test_error_check(proteus_plugin_loader_trusted_signer_add_from_string(loader, "6136ed5968711a0cc7f0481c858c3aea561da10f353a5846341461787593434f",
-                                                                          "proteus.test.hello_world"));
-  p_test_error_check(proteus_plugin_loader_trusted_hash_add_from_string(loader, "d0687a313cd5507bd384c050eca2e8bde9acfe4d196d329eb85e653f6181aed6",
-                                                                        "proteus.test.hello_world", NEXUS_VERSION_PACK(0, 1, 0, 0)));
+  {
+    PDynamicLibrary       *reference;
+    NexusPath              reference_path = nexus_filesystem_path_create(PROTEUS_TEST_PLUGIN_PATH);
+    const void            *data;
+    uint_large             size;
+    ProteusPluginSignature signature;
+    byte                   seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = "0123456789abcdef0123456789abcdef";
+    byte                   public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
+
+    p_test_error_check(proteus_dynamic_library_create(runtime, &reference_path, &reference));
+    p_test_error_check(proteus_dynamic_library_symbol_inspect(reference, PROTEUS_PLUGIN_METADATA_SYMBOL, &data, &size));
+    NEXUS_PROGRAM_PRECONDITION(size == NEXUS_SIZEOF(metadata), "reference metadata size");
+    nexus_memory_bytes_copy(data, &metadata, NEXUS_SIZEOF(metadata));
+    p_test_error_check(proteus_dynamic_library_symbol_inspect(reference, PROTEUS_PLUGIN_SIGNATURE_SYMBOL, &data, &size));
+    NEXUS_PROGRAM_PRECONDITION(size == NEXUS_SIZEOF(signature), "reference signature size");
+    nexus_memory_bytes_copy(data, &signature, NEXUS_SIZEOF(signature));
+    p_test_error_check(nexus_signature_ed25519_public_key_get(seed, public_key));
+    NEXUS_PROGRAM_PRECONDITION(nexus_memory_bytes_equal(signature.public_key, public_key, NEXUS_SIZEOF(public_key)), "test signer");
+    proteus_plugin_loader_trusted_signer_add(loader, public_key, metadata.plugin_identifier);
+    proteus_plugin_loader_trusted_hash_add(loader, metadata.sha256_hash_integrity, metadata.plugin_identifier, metadata.plugin_version);
+    p_test_error_check(proteus_dynamic_library_destroy(reference));
+  }
 
   /* --- PLUGIN LOADING --- */
 

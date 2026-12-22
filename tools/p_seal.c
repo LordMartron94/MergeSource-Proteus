@@ -99,7 +99,7 @@ static NexusError *p_seal_plugin(const NexusPath *path) {
 
   /* --- BINARY VALIDATION --- */
 
-  error = p_dynamic_library_platform_initialize(path, (const byte *)mapped_data, file_size, &platform_data);
+  error = p_dynamic_library_platform_initialize(path, (const byte *)mapped_data, file_size, NULL, &platform_data);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto cleanup;

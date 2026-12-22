@@ -4,7 +4,7 @@
 #  include "./p_internal.h"
 
 NexusError *p_dynamic_library_platform_initialize(const NexusPath *library_path, const byte *mapped_data, uint_large mapped_data_size,
-                                                  PDynamicLibraryPlatformData **out_platform_data) {
+                                                  NexusFileHandle *load_snapshot, PDynamicLibraryPlatformData **out_platform_data) {
   NEXUS_PLATFORM_UNSUPPORTED_RAISE("p_dynamic_library_platform_initialize");
 }
 

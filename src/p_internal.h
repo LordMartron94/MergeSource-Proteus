@@ -16,7 +16,7 @@ typedef struct PDynamicLibraryPlatformData PDynamicLibraryPlatformData;
 extern void p_dynamic_library_mapped_data_get(const PDynamicLibrary *library, const void **out_data, uint64 *out_data_size);
 
 extern NexusError *p_dynamic_library_platform_initialize(const NexusPath *library_path, const byte *mapped_data, uint_large mapped_data_size,
-                                                         PDynamicLibraryPlatformData **out_platform_data);
+                                                         NexusFileHandle *load_snapshot, PDynamicLibraryPlatformData **out_platform_data);
 extern void        p_dynamic_library_platform_deinitialize(PDynamicLibraryPlatformData *platform_data);
 
 extern NexusError *p_dynamic_library_platform_load(PDynamicLibraryPlatformData *platform_data);

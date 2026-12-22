@@ -1,5 +1,4 @@
 #include <nexus.h>
-#include <echo.h>
 
 #include "../proteus.h"
 #include "./p_internal.h"
@@ -7,6 +6,9 @@
 #if NEXUS_PLATFORM_LINUX
 #  include <dlfcn.h>
 #  include <elf.h>
+
+/* Three decimal characters per byte bound a nonnegative int32 descriptor. */
+#  define P_DYNAMIC_LIBRARY_DESCRIPTOR_PATH_CAPACITY (NEXUS_SIZEOF("/proc/self/fd/") + (NEXUS_SIZEOF(int32) * 3U))
 
 typedef enum ProteusBitsKind {
   PBK_32_BITS,
@@ -17,6 +19,7 @@ typedef enum ProteusBitsKind {
 
 struct PDynamicLibraryPlatformData {
   const NexusPath *library_path;
+  char             load_path[P_DYNAMIC_LIBRARY_DESCRIPTOR_PATH_CAPACITY];
 
   NexusByteReader reader;
 
@@ -35,7 +38,7 @@ struct PDynamicLibraryPlatformData {
 /* manual/reference: https://refspecs.linuxfoundation.org/elf/elf.pdf */
 
 NexusError *p_dynamic_library_platform_initialize(const NexusPath *library_path, const byte *mapped_data, uint_large mapped_data_size,
-                                                  PDynamicLibraryPlatformData **out_platform_data) {
+                                                  NexusFileHandle *load_snapshot, PDynamicLibraryPlatformData **out_platform_data) {
   ProteusBitsKind bits_kind;
   NexusByteReader reader;
 
@@ -285,7 +288,22 @@ NexusError *p_dynamic_library_platform_initialize(const NexusPath *library_path,
   platform_data->dynamic_offset      = dynamic_offset;
   platform_data->dynamic_size        = dynamic_size;
   platform_data->dl_file             = NULL;
-  *out_platform_data                 = platform_data;
+  platform_data->load_path[0]        = '\0';
+
+  /* Signing/sealing tools inspect their writable artifacts without granting
+     this structural parser a native-load capability. */
+  if (load_snapshot != NULL) {
+    int32 descriptor = nexus_filesystem_file_descriptor_get(load_snapshot);
+    int   written    = stbsp_snprintf(platform_data->load_path, (int)NEXUS_SIZEOF(platform_data->load_path), "/proc/self/fd/%d", (int)descriptor);
+
+    if (descriptor < 0 || written < 0 || (uint_large)written >= NEXUS_SIZEOF(platform_data->load_path)) {
+      nexus_memory_deallocate(platform_data);
+
+      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "Cannot bind executable snapshot descriptor");
+    }
+  }
+
+  *out_platform_data = platform_data;
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
@@ -297,25 +315,65 @@ void p_dynamic_library_platform_deinitialize(PDynamicLibraryPlatformData *platfo
 }
 
 NexusError *p_dynamic_library_platform_load(PDynamicLibraryPlatformData *platform_data) {
+  const char *native_error;
+
   NEXUS_PROGRAM_PRECONDITION(platform_data != NULL, "platform_data must not be NULL");
 
-  platform_data->dl_file = dlopen(platform_data->library_path->buffer, RTLD_NOW | RTLD_LOCAL);
+  if (platform_data->load_path[0] == '\0') {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "Inspection-only library has no executable snapshot");
+  }
+
+  (void)dlerror();
+  platform_data->dl_file = dlopen(platform_data->load_path, RTLD_NOW | RTLD_LOCAL);
+
   if (platform_data->dl_file == NULL) {
+    native_error = dlerror();
+
     return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "failure loading library '%s': %s", platform_data->library_path->buffer,
-                                       dlerror());
+                                       native_error != NULL ? native_error : "unknown native loader failure");
   }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
 NexusError *p_dynamic_library_platform_unload(PDynamicLibraryPlatformData *platform_data) {
+  void       *resident;
+  const char *native_error;
+
   NEXUS_PROGRAM_PRECONDITION(platform_data != NULL, "platform_data must not be NULL");
 
-  if (dlclose(platform_data->dl_file) != 0) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE, "failure unloading library '%s': %s",
-                                       platform_data->library_path->buffer, dlerror());
+  if (platform_data->dl_file != NULL) {
+    (void)dlerror();
+
+    if (dlclose(platform_data->dl_file) != 0) {
+      native_error = dlerror();
+
+      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE, "failure unloading library '%s': %s",
+                                         platform_data->library_path->buffer, native_error != NULL ? native_error : "unknown native loader failure");
+    }
+
+    platform_data->dl_file = NULL;
   }
-  platform_data->dl_file = NULL;
+
+  /* A successful close can leave NODELETE/TLS/other-reference images resident.
+     Keep this alias reserved until a no-load probe proves it is retired. A
+     retained probe owns exactly one reference, consumed by the next retry. */
+  (void)dlerror();
+  resident     = dlopen(platform_data->load_path, RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+  native_error = dlerror();
+
+  if (resident != NULL) {
+    platform_data->dl_file = resident;
+
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE,
+                                       "library '%s' remains resident; executable snapshot ownership is retained",
+                                       platform_data->library_path->buffer);
+  }
+
+  if (native_error != NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE, "cannot confirm snapshot retirement for '%s': %s",
+                                       platform_data->library_path->buffer, native_error);
+  }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
@@ -344,6 +402,7 @@ NexusError *p_dynamic_library_platform_symbol_get(PDynamicLibraryPlatformData *p
   }
 
   *out_data = symbol_data;
+
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
@@ -388,13 +447,17 @@ static boolean p_dynamic_library_platform_address_resolve(PDynamicLibraryPlatfor
     if (offset > platform_data->mapped_data_size || file_size > platform_data->mapped_data_size - offset || file_size > memory_size) {
       return FALSE;
     }
+
     if (address < virtual_address) {
       continue;
     }
+
     relative_offset = address - virtual_address;
+
     if (relative_offset >= file_size) {
       continue;
     }
+
     if (found) {
       return FALSE;
     }
@@ -466,6 +529,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
     if (platform_data->dynamic_size - cursor < 8) {
       goto invalid;
     }
+
     tag   = nexus_bits_reader_int32_read(reader, entry);
     value = nexus_bits_reader_uint32_read(reader, entry + 4);
     cursor += 8;
@@ -473,6 +537,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
     if (platform_data->dynamic_size - cursor < 16) {
       goto invalid;
     }
+
     tag   = nexus_bits_reader_int64_read(reader, entry);
     value = nexus_bits_reader_uint64_read(reader, entry + 8);
     cursor += 16;
@@ -481,11 +546,13 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
       dynamic_terminated = TRUE;
       break;
     }
+
     switch (tag) {
     case DT_SYMTAB:
       if (symbol_found) {
         goto invalid;
       }
+
       symbol_address = value;
       symbol_found   = TRUE;
       break;
@@ -493,6 +560,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
       if (string_found) {
         goto invalid;
       }
+
       string_address = value;
       string_found   = TRUE;
       break;
@@ -500,6 +568,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
       if (symbol_entry_size_found) {
         goto invalid;
       }
+
       symbol_entry_size       = value;
       symbol_entry_size_found = TRUE;
       break;
@@ -507,6 +576,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
       if (string_size_found) {
         goto invalid;
       }
+
       string_size       = value;
       string_size_found = TRUE;
       break;
@@ -514,6 +584,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
       if (sysv_hash_found) {
         goto invalid;
       }
+
       sysv_hash_address = value;
       sysv_hash_found   = TRUE;
       break;
@@ -521,6 +592,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
       if (gnu_hash_found) {
         goto invalid;
       }
+
       gnu_hash_address = value;
       gnu_hash_found   = TRUE;
       break;
@@ -541,12 +613,15 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
   if (!dynamic_terminated || !symbol_found || !string_found || !string_size_found || string_size == 0 || (!sysv_hash_found && !gnu_hash_found)) {
     goto invalid;
   }
+
   if (!p_dynamic_library_platform_address_resolve(platform_data, symbol_address, &symbol_table, &symbol_table_size) ||
       !p_dynamic_library_platform_address_resolve(platform_data, string_address, &string_table, &string_table_size) ||
       string_size > string_table_size) {
     goto invalid;
   }
+
   symbol_limit = symbol_table_size / symbol_entry_size;
+
   if (symbol_limit == 0) {
     goto invalid;
   }
@@ -555,6 +630,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
   /* GNU hash is preferred when both exist, as in the native loader. The
    * Bloom filter is not needed for correctness of a direct bucket search. */
   gnu_hash = gnu_hash_found;
+
   if (!p_dynamic_library_platform_address_resolve(platform_data, gnu_hash ? gnu_hash_address : sysv_hash_address, &hash_table, &hash_table_size)) {
     goto invalid;
   }
@@ -567,27 +643,34 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
     if (hash_table_size < 16) {
       goto invalid;
     }
+
     bucket_count = nexus_bits_reader_uint32_read(reader, hash_table);
     symbol_base  = nexus_bits_reader_uint32_read(reader, hash_table + 4);
     bloom_count  = nexus_bits_reader_uint32_read(reader, hash_table + 8);
+
     if (bucket_count == 0 || bloom_count == 0 || symbol_base == 0 || symbol_base > symbol_limit) {
       goto invalid;
     }
 
     /* The Bloom words are native ELF class width; buckets/chains are uint32. */
     bucket_offset = 16 + ((uint64)bloom_count * (NEXUS_ARCHITECTURE_BITS_NATIVE / 8));
+
     if (bucket_offset > hash_table_size || (uint64)bucket_count * 4 > hash_table_size - bucket_offset) {
       goto invalid;
     }
+
     chain_offset = bucket_offset + ((uint64)bucket_count * 4);
     chain_table  = hash_table + chain_offset;
     chain_limit  = (hash_table_size - chain_offset) / 4;
 
     hash = 5381U;
+
     for (character = (const unsigned char *)symbol; *character != 0; character++) {
       hash = (hash * 33U) + *character;
     }
+
     symbol_index = nexus_bits_reader_uint32_read(reader, hash_table + bucket_offset + ((uint64)(hash % bucket_count) * 4));
+
     if (symbol_index != 0 && symbol_index < symbol_base) {
       goto invalid;
     }
@@ -600,26 +683,32 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
     if (hash_table_size < 8) {
       goto invalid;
     }
+
     bucket_count = nexus_bits_reader_uint32_read(reader, hash_table);
     chain_count  = nexus_bits_reader_uint32_read(reader, hash_table + 4);
     bucket_bytes = (uint64)bucket_count * 4;
+
     if (bucket_count == 0 || chain_count == 0 || chain_count > symbol_limit || bucket_bytes > hash_table_size - 8 ||
         (uint64)chain_count * 4 > hash_table_size - 8 - bucket_bytes) {
       goto invalid;
     }
+
     chain_table  = hash_table + 8 + bucket_bytes;
     chain_limit  = chain_count;
     symbol_limit = chain_count;
     chain_offset = 0;
 
     hash = 0;
+
     for (character = (const unsigned char *)symbol; *character != 0; character++) {
       uint32 high;
+
       hash = (hash << 4) + *character;
       high = hash & 0xF0000000U;
       hash ^= high >> 24;
       hash &= ~high;
     }
+
     symbol_index = nexus_bits_reader_uint32_read(reader, hash_table + 8 + ((uint64)(hash % bucket_count) * 4));
   }
 
@@ -635,10 +724,13 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
     if (step >= chain_limit || symbol_index >= symbol_limit || symbol_index < chain_offset) {
       goto invalid;
     }
+
     chain_index = symbol_index - chain_offset;
+
     if (chain_index >= chain_limit) {
       goto invalid;
     }
+
     chain_value = nexus_bits_reader_uint32_read(reader, chain_table + (chain_index * 4));
     entry       = symbol_table + (symbol_index * symbol_entry_size);
     name_offset = nexus_bits_reader_uint32_read(reader, entry);
@@ -651,6 +743,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
       if (name_offset >= string_size) {
         goto invalid;
       }
+
       name          = (const char *)(string_table + name_offset);
       name_capacity = string_size - name_offset;
 
@@ -661,6 +754,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
           break;
         }
       }
+
       if (name_length == name_capacity) {
         goto invalid;
       }
@@ -697,11 +791,14 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
           if (name_found) {
             goto invalid;
           }
+
           name_found = TRUE;
+
           if (ELF32_ST_TYPE(info) == STT_OBJECT && section < SHN_LORESERVE && size != 0) {
             if (!p_dynamic_library_platform_address_resolve(platform_data, address, &result, &available) || size > available) {
               goto invalid;
             }
+
             result_size = size;
           }
         }
@@ -712,6 +809,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
       if ((chain_value & 1U) != 0) {
         break;
       }
+
       symbol_index++;
     } else {
       symbol_index = chain_value;
@@ -725,6 +823,7 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
 
   *out_data = result;
   *out_size = (uint_large)result_size;
+
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 
 invalid:
