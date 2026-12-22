@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
     byte                   seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = PROTEUS_TEST_SEED_TEXT;
     byte                   public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
 
-    p_test_error_check(proteus_dynamic_library_create(runtime, &reference_path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, &reference));
+    p_test_error_check(proteus_dynamic_library_create(runtime, &reference_path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &reference));
     p_test_error_check(proteus_dynamic_library_symbol_inspect(reference, PROTEUS_PLUGIN_METADATA_SYMBOL, &data, &size));
     NEXUS_PROGRAM_PRECONDITION(size == NEXUS_SIZEOF(metadata), "reference metadata size");
     nexus_memory_bytes_copy(data, &metadata, NEXUS_SIZEOF(metadata));

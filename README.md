@@ -91,7 +91,8 @@ loader takes over such a plugin on destruction and keeps its snapshot.
 
 Capture reads the whole file into memory before any admission check. The
 loader refuses files above `maximum_image_size` (256 MiB when zero) before
-allocating that memory. A `noexec` mount does not stop a plugin from loading.
+allocating that memory. It also refuses plugin files on `noexec` mounts unless
+`security_policy.allow_noexec_source` is `TRUE`.
 
 The regression suite uses a public test-only signing seed. It is not a
 publisher credential and must never be used to sign deployment artifacts.

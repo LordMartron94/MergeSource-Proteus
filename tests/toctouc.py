@@ -22,7 +22,7 @@ def main():
     cases = ['normal', 'rename', 'symlink', 'overwrite', 'hardlink', 'truncate', 'grow',
              'remove', 'split', 'reject', 'invalid', 'signature', 'map', 'load', 'close',
              'probe', 'unmap', 'file-close', 'callback', 'callback-close', 'cache',
-             'pinned', 'origin', 'absolute', 'inspection', 'alias', 'pinned-loader', 'pinned-callback', 'oversize', 'measure', 'measure-large']
+             'pinned', 'origin', 'absolute', 'inspection', 'alias', 'pinned-loader', 'pinned-callback', 'oversize', 'noexec', 'noexec-allowed', 'measure', 'measure-large']
     if args.baseline_library_dir:
         cases = ['baseline-rename', 'measure', 'measure-large']
     barrier_cases = {'rename', 'symlink', 'overwrite', 'hardlink', 'truncate', 'grow', 'remove', 'split', 'baseline-rename'}

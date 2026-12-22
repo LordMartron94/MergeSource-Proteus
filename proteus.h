@@ -114,20 +114,21 @@ Params:
   runtime      borrowed; must outlive the resulting library
   path         borrowed during capture; copied for diagnostics
   maximum_size largest accepted file length in bytes
+  allow_noexec_source  TRUE accepts a file on a noexec mount
   out_library  out; owned image on success, NULL on failure
 Ownership:
   Caller releases the image with proteus_dynamic_library_destroy. Capture
   costs a linear copy, memory-backed storage and one retained descriptor.
 Errors:
   NULL runtime, path or out_library, or a zero maximum_size, assert. Returns
-  capture (including an oversized file), mapping or structural-validation
+  capture (including an oversized or refused noexec file), mapping or structural-validation
   errors without executing candidate code.
 Thread-safety:
   Serialize operations on an image; distinct images may be used separately.
 See: docs/adr/0001-immutable-admission-image
 */
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusPath *path, uint_large maximum_size,
-                                                                  PDynamicLibrary **out_library);
+                                                                  boolean allow_noexec_source, PDynamicLibrary **out_library);
 /*
 Summary: retire the native image and consume its snapshot owner.
 Params: library  owned; invalid after success, retained on failure
@@ -223,6 +224,7 @@ typedef struct PPluginLoaderConfiguration {
     boolean require_trusted_hash;
     boolean require_signature;
     boolean require_trusted_signer;
+    boolean allow_noexec_source; /* FALSE refuses plugin files on noexec mounts. */
   } security_policy;
 
   uint_large maximum_image_size; /* Bytes; 0 selects PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM. */

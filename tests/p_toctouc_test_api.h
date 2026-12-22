@@ -7,7 +7,8 @@ typedef enum PToctoucOperation {
   PTO_CLOSE,
   PTO_MAP,
   PTO_UNMAP,
-  PTO_FILE_CLOSE
+  PTO_FILE_CLOSE,
+  PTO_MOUNT_QUERY
 } PToctoucOperation;
 
 extern int32 proteus_toctouc_tests_control(PToctoucOperation operation, const char *path);

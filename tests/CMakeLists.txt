@@ -29,6 +29,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 add_library(proteus_toctouc_interposer SHARED p_toctouc_interposer.c)
 target_link_libraries(proteus_toctouc_interposer PRIVATE MergeSource::Options Proteus::Proteus ${CMAKE_DL_LIBS})
+target_compile_definitions(proteus_toctouc_interposer PRIVATE _GNU_SOURCE=1)
 
 add_library(proteus_toctouc_dependency SHARED fixtures/p_dependency.c)
 target_link_libraries(proteus_toctouc_dependency PRIVATE MergeSource::Options Nexus::Nexus)

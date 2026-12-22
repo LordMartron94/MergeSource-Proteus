@@ -533,10 +533,12 @@ PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoad
 
   echo_info(runtime->log_context,
             "Loader initialized with "
-            "{strict=%s,pedantic=%s,require_integrity_hash=%s,require_trusted_hash=%s,require_signature=%s,require_trusted_signer=%s}",
+            "{strict=%s,pedantic=%s,require_integrity_hash=%s,require_trusted_hash=%s,require_signature=%s,require_trusted_signer=%s,allow_noexec_"
+            "source=%s}",
             config.structural_validation.strict_mode ? "TRUE" : "FALSE", config.structural_validation.pedantic_mode ? "TRUE" : "FALSE",
             config.security_policy.require_integrity_hash ? "TRUE" : "FALSE", config.security_policy.require_trusted_hash ? "TRUE" : "FALSE",
-            config.security_policy.require_signature ? "TRUE" : "FALSE", config.security_policy.require_trusted_signer ? "TRUE" : "FALSE");
+            config.security_policy.require_signature ? "TRUE" : "FALSE", config.security_policy.require_trusted_signer ? "TRUE" : "FALSE",
+            config.security_policy.allow_noexec_source ? "TRUE" : "FALSE");
 
   return loader;
 }
@@ -776,7 +778,7 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
 
   error = proteus_dynamic_library_create(
       loader->runtime, path, loader->config.maximum_image_size != 0U ? loader->config.maximum_image_size : PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM,
-      &library);
+      loader->config.security_policy.allow_noexec_source, &library);
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     echo_error(loader->runtime->log_context, "failed to create plugin library for path '%s'", path->buffer);
     p_plugin_error_log(loader, error);

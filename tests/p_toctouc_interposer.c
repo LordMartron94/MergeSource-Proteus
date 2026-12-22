@@ -1,6 +1,7 @@
 #include <nexus.h>
 #include <proteus.h>
 #include <dlfcn.h>
+#include <sys/statvfs.h>
 #include "./p_toctouc_test_api.h"
 
 /* ELF symbol aliases keep test interception separate from production APIs. */
@@ -8,6 +9,7 @@ extern void       *p_toctouc_interposer_open(const char *path, int flags) __asm_
 extern int         p_toctouc_interposer_close(void *handle) __asm__("dlclose");
 extern NexusError *p_toctouc_interposer_map(NexusFileHandle *handle, uint_large size, NexusMemoryProtection protection, NexusMemorySharing sharing,
                                             void **out_data, uint_large *out_size) __asm__("nexus_memory_map");
+extern int         p_toctouc_interposer_mount_query(int descriptor, struct statvfs *info) __asm__("fstatvfs");
 extern NexusError *p_toctouc_interposer_unmap(void *data, uint_large size) __asm__("nexus_memory_unmap");
 extern NexusError *p_toctouc_interposer_file_close(NexusFileHandle *handle) __asm__("nexus_filesystem_file_close");
 
@@ -84,6 +86,20 @@ NexusError *p_toctouc_interposer_map(NexusFileHandle *handle, uint_large size, N
   }
 
   return native_map(handle, size, protection, sharing, out_data, out_size);
+}
+
+int p_toctouc_interposer_mount_query(int descriptor, struct statvfs *info) {
+  int (*native_query)(int, struct statvfs *);
+  int result;
+
+  P_TOCTOUC_RESOLVE(native_query, "fstatvfs");
+  result = native_query(descriptor, info);
+
+  if (result == 0 && p_toctouc_interposer_control(PTO_MOUNT_QUERY, NULL) != 0) {
+    info->f_flag |= ST_NOEXEC;
+  }
+
+  return result;
 }
 
 NexusError *p_toctouc_interposer_unmap(void *data, uint_large size) {
