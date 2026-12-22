@@ -59,3 +59,28 @@ admission failures and replacement outcomes explicit.
 Proteus is a shared C library with Nexus and Echo dependencies. Consumers link
 `Proteus::Proteus` through CMake. File names use the `p_` prefix;
 public functions use `proteus_`.
+
+## Admission and native-image identity
+
+The low-level dynamic-library owner retains a Nexus executable snapshot, its
+read-only mapping and the platform loader state. Capture completes before ELF
+parsing. All plugin admission checks inspect this mapping, and Linux native
+loading uses only the snapshot's reserved `/proc/self/fd/<descriptor>` alias.
+The original pathname is diagnostic information after capture.
+
+The signing and sealing tools pass no executable binding to the internal ELF
+inspector. They can inspect their staged writable bytes but cannot load them
+through that inspector. No production test hooks or plugin ABI changes are
+introduced.
+
+Destruction consumes resources in phases: retire the native image, unmap the
+inspection view, release platform state, then consume the snapshot handle.
+Failures retain the owning object for cleanup retries. A close error still
+consumes a Nexus handle, so retries must not close it again. A resident-image
+probe retains at most one native reference across retries. Alias reuse is
+allowed only after retirement is confirmed; pinned images keep their alias.
+
+Dependencies remain the native loader's responsibility and are outside the
+snapshot's authentication boundary. Source-directory `$ORIGIN` semantics do
+not survive snapshot loading. See proposed decision
+[0001](adr/0001-immutable-admission-image.md) for alternatives and limits.

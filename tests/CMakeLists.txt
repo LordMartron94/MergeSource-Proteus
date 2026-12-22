@@ -23,3 +23,67 @@ add_test(
     NAME proteus_hello_world
     COMMAND proteus_test
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET proteus_sign)
+# This seed is public test data, never a deployment credential.
+set(PROTEUS_TEST_SEED "${CMAKE_CURRENT_BINARY_DIR}/test-seed")
+file(WRITE "${PROTEUS_TEST_SEED}" "0123456789abcdef0123456789abcdef")
+file(CHMOD "${PROTEUS_TEST_SEED}" PERMISSIONS OWNER_READ OWNER_WRITE)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+add_library(proteus_toctouc_interposer SHARED p_toctouc_interposer.c)
+target_link_libraries(proteus_toctouc_interposer PRIVATE MergeSource::Options Proteus::Proteus ${CMAKE_DL_LIBS})
+
+add_library(proteus_toctouc_dependency SHARED fixtures/p_dependency.c)
+target_link_libraries(proteus_toctouc_dependency PRIVATE MergeSource::Options Nexus::Nexus)
+set_target_properties(proteus_toctouc_dependency PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/origin")
+
+foreach(variant IN ITEMS a b fail pinned origin absolute large)
+    add_library(proteus_toctouc_${variant} SHARED fixtures/p_fixture.c)
+    target_link_libraries(proteus_toctouc_${variant} PRIVATE MergeSource::Options Proteus::PluginAPI)
+    set_target_properties(proteus_toctouc_${variant} PROPERTIES
+        C_VISIBILITY_PRESET hidden NO_SONAME ON)
+    target_link_options(proteus_toctouc_${variant} PRIVATE "-Wl,-soname,proteus-toctouc-fixture.so")
+    if(variant STREQUAL "b")
+        target_compile_definitions(proteus_toctouc_${variant} PRIVATE P_FIXTURE_ID=2)
+    else()
+        target_compile_definitions(proteus_toctouc_${variant} PRIVATE P_FIXTURE_ID=1)
+    endif()
+    if(variant STREQUAL "fail")
+        target_compile_definitions(proteus_toctouc_${variant} PRIVATE P_FIXTURE_FAIL=1)
+    elseif(variant STREQUAL "large")
+        target_compile_definitions(proteus_toctouc_${variant} PRIVATE P_FIXTURE_LARGE=1)
+    elseif(variant STREQUAL "pinned")
+        target_link_options(proteus_toctouc_${variant} PRIVATE "-Wl,-z,nodelete")
+    elseif(variant STREQUAL "origin" OR variant STREQUAL "absolute")
+        target_compile_definitions(proteus_toctouc_${variant} PRIVATE P_FIXTURE_DEPENDENCY=1)
+        target_link_libraries(proteus_toctouc_${variant} PRIVATE proteus_toctouc_dependency)
+        if(variant STREQUAL "origin")
+            set_target_properties(proteus_toctouc_${variant} PROPERTIES
+                LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/origin"
+                BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "$ORIGIN")
+        else()
+            set_target_properties(proteus_toctouc_${variant} PROPERTIES
+                BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "${CMAKE_CURRENT_BINARY_DIR}/origin")
+        endif()
+    endif()
+    if(NOT variant STREQUAL "b")
+        add_dependencies(proteus_toctouc_${variant} proteus_sign)
+        add_custom_command(TARGET proteus_toctouc_${variant} POST_BUILD
+            COMMAND "$<TARGET_FILE:proteus_sign>" "$<TARGET_FILE:proteus_toctouc_${variant}>" "${PROTEUS_TEST_SEED}"
+            VERBATIM)
+    endif()
+endforeach()
+
+add_executable(proteus_toctouc_tests p_toctouc_tests.c)
+target_link_libraries(proteus_toctouc_tests PRIVATE MergeSource::Options Proteus::Proteus)
+set_target_properties(proteus_toctouc_tests PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(proteus_toctouc_tests proteus_toctouc_interposer
+    proteus_toctouc_a proteus_toctouc_b proteus_toctouc_fail proteus_toctouc_pinned
+    proteus_toctouc_origin proteus_toctouc_absolute proteus_toctouc_large)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/toctouc-manifest.json" CONTENT
+"{\"driver\":\"$<TARGET_FILE:proteus_toctouc_tests>\",\"interposer\":\"$<TARGET_FILE:proteus_toctouc_interposer>\",\"a\":\"$<TARGET_FILE:proteus_toctouc_a>\",\"b\":\"$<TARGET_FILE:proteus_toctouc_b>\",\"fail\":\"$<TARGET_FILE:proteus_toctouc_fail>\",\"pinned\":\"$<TARGET_FILE:proteus_toctouc_pinned>\",\"origin\":\"$<TARGET_FILE:proteus_toctouc_origin>\",\"absolute\":\"$<TARGET_FILE:proteus_toctouc_absolute>\",\"large\":\"$<TARGET_FILE:proteus_toctouc_large>\",\"dependency\":\"$<TARGET_FILE:proteus_toctouc_dependency>\"}\n")
+add_test(NAME proteus_toctouc COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/toctouc.py"
+    "${CMAKE_CURRENT_BINARY_DIR}/toctouc-manifest.json")
+set_tests_properties(proteus_toctouc PROPERTIES TIMEOUT 180)
+
+endif()

@@ -9,12 +9,16 @@ struct PDynamicLibrary {
 
   NexusPath plugin_path;
 
+  NexusFileHandle *snapshot;
+
   byte      *mapped_data;
   uint_large mapped_data_size;
 
   PDynamicLibraryPlatformData *platform_data;
 
   boolean loaded;
+  boolean unload_pending;
+  boolean destroying;
 
   void *user_data;
 };
@@ -25,11 +29,6 @@ NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusP
   NexusError *error;
   NexusError *cleanup_error;
 
-  NexusPathInfo path_info;
-  boolean       path_exists;
-
-  NexusFileHandle *library_file = NULL;
-
   void      *mapped_data = NULL;
   uint_large file_size;
 
@@ -39,74 +38,48 @@ NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusP
 
   *out_library = NULL;
 
-  /* --- PATH VALIDATION --- */
-
-  error = nexus_filesystem_path_exists(path, &path_exists, FALSE);
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return NEXUS_PROGRAM_ERRORS_FORWARD(error);
-  }
-
-  if (!path_exists) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_PATH, "path '%s' does not exist or is a symlink", path->buffer);
-  }
-
-  error = nexus_filesystem_path_info_get(path, &path_info);
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return NEXUS_PROGRAM_ERRORS_FORWARD(error);
-  }
-
-  if (path_info.type != NPT_FILE) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_PATH, "path '%s' is not a file", path->buffer);
-  }
-
   /* --- LIBRARY ALLOCATION --- */
 
   library                   = (PDynamicLibrary *)nexus_memory_allocate(NEXUS_SIZEOF(*library));
   library->runtime          = runtime;
   library->plugin_path      = *path;
+  library->snapshot         = NULL;
   library->mapped_data      = NULL;
   library->mapped_data_size = 0;
   library->platform_data    = NULL;
   library->loaded           = FALSE;
+  library->unload_pending   = FALSE;
+  library->destroying       = FALSE;
   library->user_data        = NULL;
 
-  /* --- FILE OPENING --- */
+  /* Freeze bytes before any ELF inspection; the original path is diagnostic
+     information after capture and is never a native loading source. */
 
-  error = nexus_filesystem_file_open(path, NFM_READ_BINARY, &library_file);
+  error = nexus_filesystem_file_executable_snapshot_create(path, &library->snapshot);
+
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto failure;
   }
 
-  error = nexus_filesystem_file_size_get(library_file, &file_size);
+  error = nexus_filesystem_file_size_get(library->snapshot, &file_size);
+
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    goto failure;
-  }
-
-  if (file_size == 0) {
-    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY, "library '%s' is empty", path->buffer);
-
     goto failure;
   }
 
   /* --- FILE MAPPING --- */
 
-  error = nexus_memory_map(library_file, file_size, NMP_READ, NMS_PRIVATE, &mapped_data, &library->mapped_data_size);
+  error = nexus_memory_map(library->snapshot, file_size, NMP_READ, NMS_PRIVATE, &mapped_data, &library->mapped_data_size);
+
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto failure;
   }
 
   library->mapped_data = (byte *)mapped_data;
 
-  error        = nexus_filesystem_file_close(library_file);
-  library_file = NULL;
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    goto failure;
-  }
-
   /* --- PLATFORM INITIALIZATION --- */
 
-  error = p_dynamic_library_platform_initialize(&library->plugin_path, library->mapped_data, library->mapped_data_size, &library->platform_data);
+  error = p_dynamic_library_platform_initialize(&library->plugin_path, library->mapped_data, file_size, library->snapshot, &library->platform_data);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     error = NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_UNRECOGNIZED_FORMAT, "path '%s' is invalid", path->buffer);
@@ -122,8 +95,8 @@ NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusP
 
 failure:
 
-  if (library_file != NULL) {
-    cleanup_error = nexus_filesystem_file_close(library_file);
+  if (library->snapshot != NULL) {
+    cleanup_error = nexus_filesystem_file_close(library->snapshot);
 
     if (cleanup_error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       echo_error(runtime->log_context, "failure closing library '%s' during rollback: %s", path->buffer,
@@ -149,21 +122,45 @@ NexusError *proteus_dynamic_library_destroy(PDynamicLibrary *library) {
 
   NEXUS_PROGRAM_PRECONDITION(library != NULL, "library must not be NULL");
 
+  library->destroying = TRUE;
+
   if (library->loaded) {
     echo_warning(library->runtime->log_context, "library '%s' is still loaded, unloading now...", library->plugin_path.buffer);
 
     error = proteus_dynamic_library_unload(library);
+
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return NEXUS_PROGRAM_ERRORS_FORWARD(error);
     }
   }
 
-  error = nexus_memory_unmap(library->mapped_data, library->mapped_data_size);
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return NEXUS_PROGRAM_ERRORS_FORWARD(error);
+  if (library->mapped_data != NULL) {
+    error = nexus_memory_unmap(library->mapped_data, library->mapped_data_size);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return NEXUS_PROGRAM_ERRORS_FORWARD(error);
+    }
+
+    library->mapped_data      = NULL;
+    library->mapped_data_size = 0U;
   }
 
-  p_dynamic_library_platform_deinitialize(library->platform_data);
+  if (library->platform_data != NULL) {
+    p_dynamic_library_platform_deinitialize(library->platform_data);
+    library->platform_data = NULL;
+  }
+
+  if (library->snapshot != NULL) {
+    NexusFileHandle *snapshot = library->snapshot;
+
+    /* Close consumes its handle even when it reports a delayed I/O error. */
+    library->snapshot = NULL;
+    error             = nexus_filesystem_file_close(snapshot);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return NEXUS_PROGRAM_ERRORS_FORWARD(error);
+    }
+  }
 
   nexus_memory_deallocate(library);
 
@@ -175,6 +172,10 @@ NexusError *proteus_dynamic_library_load(PDynamicLibrary *library) {
 
   NEXUS_PROGRAM_PRECONDITION(library != NULL, "library must not be NULL");
 
+  if (library->destroying || library->unload_pending || library->snapshot == NULL || library->mapped_data == NULL || library->platform_data == NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "Library cleanup has begun; retry unload or destruction only");
+  }
+
   if (library->loaded) {
     echo_warning(library->runtime->log_context, "library '%s' is already loaded, skipping...", library->plugin_path.buffer);
 
@@ -182,6 +183,7 @@ NexusError *proteus_dynamic_library_load(PDynamicLibrary *library) {
   }
 
   error = p_dynamic_library_platform_load(library->platform_data);
+
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return NEXUS_PROGRAM_ERRORS_FORWARD(error);
   }
@@ -200,12 +202,16 @@ NexusError *proteus_dynamic_library_unload(PDynamicLibrary *library) {
     return NEXUS_PROGRAM_ERROR_SUCCESS();
   }
 
+  library->unload_pending = TRUE;
+
   error = p_dynamic_library_platform_unload(library->platform_data);
+
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     return NEXUS_PROGRAM_ERRORS_FORWARD(error);
   }
 
-  library->loaded = FALSE;
+  library->loaded         = FALSE;
+  library->unload_pending = FALSE;
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
@@ -215,6 +221,12 @@ NexusError *proteus_dynamic_library_symbol_get(PDynamicLibrary *library, const c
   NEXUS_PROGRAM_PRECONDITION(symbol != NULL, "symbol must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(out_data != NULL, "out_data must not be NULL");
 
+  *out_data = NULL;
+
+  if (library->destroying || library->unload_pending || library->platform_data == NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_SYMBOL_FAILURE, "Library destruction has begun");
+  }
+
   return p_dynamic_library_platform_symbol_get(library->platform_data, symbol, out_data);
 }
 
@@ -223,6 +235,13 @@ NexusError *proteus_dynamic_library_symbol_inspect(PDynamicLibrary *library, con
   NEXUS_PROGRAM_PRECONDITION(symbol != NULL, "symbol must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(out_data != NULL, "out_data must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(out_size != NULL, "out_size must not be NULL");
+
+  *out_data = NULL;
+  *out_size = 0U;
+
+  if (library->destroying || library->mapped_data == NULL || library->platform_data == NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_SYMBOL_FAILURE, "Library destruction has begun");
+  }
 
   return p_dynamic_library_platform_symbol_inspect(library->platform_data, symbol, out_data, out_size);
 }

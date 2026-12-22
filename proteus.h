@@ -96,17 +96,72 @@ NEXUS_ERROR_FACILITY_DEFINE(NoesisLaurenError, PROTEUS_ERROR_LIBRARY_IDENTIFIER,
 typedef struct PDynamicLibrary PDynamicLibrary;
 
 /*
-The following functions are the core low-level API.
-
-Note that these do NOT guarantee safety or validate Proteus API/ABI compatibility.
-
-These are essentially wrappers around dlopen and dlclose, with some structural validation.
+Summary: capture and inspect one immutable executable image.
+Description:
+  On Linux, creates a sealed Nexus executable snapshot before ELF inspection.
+  Every later inspection and native load uses that same snapshot; path is
+  diagnostic information after capture. Requires executable memfds and a
+  usable /proc/self/fd alias at load time. No mutable/pathname fallback.
+  Does not authenticate bytes or validate plugin API/ABI compatibility.
+  Concurrent source writes can yield a mixed frozen image; trust policy must
+  validate those bytes. Native dependencies and host loader remain trusted.
+  Source-directory $ORIGIN-only sibling dependencies are unsupported.
+Params:
+  runtime      borrowed; must outlive the resulting library
+  path         borrowed during capture; copied for diagnostics
+  out_library  out; owned image on success, NULL on failure
+Ownership:
+  Caller releases the image with proteus_dynamic_library_destroy. Capture
+  costs a linear copy, memory-backed storage and one retained descriptor.
+Errors:
+  NULL runtime, path or out_library assert. Returns capture, mapping or
+  structural-validation errors without executing candidate code.
+Thread-safety:
+  Serialize operations on an image; distinct images may be used separately.
+See: adr/0001-immutable-admission-image
 */
-
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_create(ProteusRuntime *runtime, const NexusPath *path, PDynamicLibrary **out_library);
+/*
+Summary: retire the native image and consume its snapshot owner.
+Params: library  owned; invalid after success, retained on failure
+Ownership:
+  Success consumes library. Failure retains it and its borrowed runtime for
+  cleanup retries only. Never free either while cleanup remains pending.
+Errors:
+  NULL library asserts. Returns native-retirement, unmap or close errors.
+  A resident/pinned native image may require ownership until process exit.
+Thread-safety: caller must quiesce image users and serialize cleanup.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_destroy(PDynamicLibrary *library);
 
+/*
+Summary: load the captured image through its reserved native alias.
+Description:
+  Native constructors run during this call. Performs no authentication;
+  use the plugin loader for configured admission checks before execution.
+Params: library  borrowed; caller retains ownership
+Errors:
+  NULL library asserts. Returns native-load errors or rejects a library
+  whose cleanup has begun. Does not retry through the source pathname.
+Thread-safety: serialize operations; the host controls native loader state.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_load(PDynamicLibrary *library);
+/*
+Summary: close native execution and confirm alias retirement.
+Description:
+  Successful dlclose alone does not establish retirement. A no-load probe
+  retains at most one reference while residency remains. Repeated retries
+  consume that reference before probing again. Inspection of the frozen
+  bytes remains available after successful unload; a new load is permitted.
+Params: library  borrowed; caller retains ownership on every outcome
+Ownership:
+  Failure preserves snapshot ownership. Keep library and runtime alive and
+  retry unload/destruction; load and symbol access reject pending cleanup.
+Errors:
+  NULL library asserts. Returns unload failure on native errors, unresolved
+  retirement or pinned residency. Pinned images can persist until exit.
+Thread-safety: caller must quiesce image users and serialize cleanup.
+*/
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_unload(PDynamicLibrary *library);
 
 extern NEXUS_NODISCARD NexusError *proteus_dynamic_library_symbol_get(PDynamicLibrary *library, const char *symbol, void **out_data);
