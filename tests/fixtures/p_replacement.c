@@ -40,15 +40,21 @@ static int32 p_replacement_build(void *context) {
 }
 
 #ifdef P_REPLACEMENT_OTHER_SCHEMA
+/* Never called: the host refuses the build. */
 static int32 p_replacement_add(void *context, uint32 amount) {
+  (void)context;
+  (void)amount;
+
+  return 0;
+}
 #else
 static int32 p_replacement_add(void *context, int32 amount) {
-#endif
   (void)context;
   p_replacement_count += amount;
 
   return p_replacement_count;
 }
+#endif
 
 PROTEUS_EXPORT_DEFINE(PTestCounter) = {NULL, p_replacement_build, p_replacement_add};
 
