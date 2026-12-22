@@ -49,10 +49,15 @@ register.
   it depends on in turn. Dependencies are not part of the signature.
 - It reads only the plugin's own entries, and cannot stop a plugin from opening
   a library while it runs.
-- It **does not cover every hostile ELF layout**. Proteus refuses the ambiguous
-  layouts it checks for, but a file built to make the native loader read
-  something other than what Proteus read may pass. Do not rely on the list
-  against a signer you distrust.
+- It **does not cover every hostile ELF layout**. With a list set, Proteus
+  refuses ambiguous dependency entries and loadable segments that are out of
+  order or share a memory page, since a later one would replace what was read.
+  These are the cases it knows. A file built to make the native loader read
+  something other than what Proteus read by another route, such as a different
+  loader behaviour, may still pass. Do not rely on the list against a signer you
+  distrust.
+- Without a list there is no such check, and what Proteus reads from the file,
+  interface records included, need not be what is in memory after loading.
 
 ### Interface checks
 

@@ -6,6 +6,8 @@
 #include "./p_toctouc_test_api.h"
 #include <dlfcn.h>
 
+#include "./p_test_support.h"
+
 #define P_TOCTOUC_CHECK(condition)                                                                                                                   \
   do {                                                                                                                                               \
     if (!(condition)) {                                                                                                                              \
@@ -20,21 +22,15 @@ static boolean           p_toctouc_baseline;
 static uint32            p_toctouc_load_count;
 static char              p_toctouc_alias[64];
 
-static void p_toctouc_error_check(NexusError *error) {
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-}
-
 static void p_toctouc_barrier_wait(void) {
   byte       marker = 'R';
   byte       response;
   uint_large written;
   boolean    ended;
 
-  p_toctouc_error_check(nexus_platform_descriptor_write(1, &marker, 1, &written));
+  p_test_error_check(nexus_platform_descriptor_write(1, &marker, 1, &written));
   P_TOCTOUC_CHECK(written == 1);
-  p_toctouc_error_check(nexus_stdio_stdin_read_byte(&response, &ended));
+  p_test_error_check(nexus_stdio_stdin_read_byte(&response, &ended));
   P_TOCTOUC_CHECK(!ended && response == 'C');
 }
 
@@ -127,22 +123,22 @@ int main(int argc, char **argv) {
   p_toctouc_barrier    = FALSE;
   nexus_memory_object_clear(p_toctouc_markers);
   nexus_memory_object_clear(configuration);
-  p_toctouc_error_check(echo_runtime_create(NULL, &echo));
-  p_toctouc_error_check(echo_runtime_start(echo));
+  p_test_error_check(echo_runtime_create(NULL, &echo));
+  p_test_error_check(echo_runtime_start(echo));
   runtime = proteus_runtime_create(echo, NULL);
 
   /* Trust comes from a fixed build reference, never from the candidate path. */
-  p_toctouc_error_check(proteus_dynamic_library_create(runtime, &reference, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &trusted));
-  p_toctouc_error_check(proteus_dynamic_library_symbol_inspect(trusted, PROTEUS_PLUGIN_METADATA_SYMBOL, &metadata_data, &metadata_size));
-  p_toctouc_error_check(proteus_dynamic_library_symbol_inspect(trusted, PROTEUS_PLUGIN_SIGNATURE_SYMBOL, &signature_data, &signature_size));
+  p_test_error_check(proteus_dynamic_library_create(runtime, &reference, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &trusted));
+  p_test_error_check(proteus_dynamic_library_symbol_inspect(trusted, PROTEUS_PLUGIN_METADATA_SYMBOL, &metadata_data, &metadata_size));
+  p_test_error_check(proteus_dynamic_library_symbol_inspect(trusted, PROTEUS_PLUGIN_SIGNATURE_SYMBOL, &signature_data, &signature_size));
   P_TOCTOUC_CHECK(metadata_size == sizeof(metadata) && signature_size == sizeof(signature));
   nexus_memory_bytes_copy(metadata_data, &metadata, sizeof(metadata));
   nexus_memory_bytes_copy(signature_data, &signature, sizeof(signature));
-  p_toctouc_error_check(nexus_signature_ed25519_public_key_get(seed, public_key));
+  p_test_error_check(nexus_signature_ed25519_public_key_get(seed, public_key));
   P_TOCTOUC_CHECK(nexus_memory_bytes_equal(signature.public_key, public_key, sizeof(public_key)));
   p_dynamic_library_mapped_data_get(trusted, &mapped_data, &mapped_size);
-  p_toctouc_error_check(nexus_hash_sha256(mapped_data, (uint_large)mapped_size, digest));
-  p_toctouc_error_check(proteus_dynamic_library_destroy(trusted));
+  p_test_error_check(nexus_hash_sha256(mapped_data, (uint_large)mapped_size, digest));
+  p_test_error_check(proteus_dynamic_library_destroy(trusted));
   P_TOCTOUC_CHECK(p_toctouc_markers[0][1] == 0 && p_toctouc_markers[0][2] == 0);
   configuration.strict_mode                          = TRUE;
   configuration.security_policy.require_trusted_hash = TRUE;
@@ -150,30 +146,30 @@ int main(int argc, char **argv) {
   loader                                             = proteus_plugin_loader_create(runtime, configuration);
   proteus_plugin_loader_trusted_hash_add(loader, digest, metadata.plugin_identifier, metadata.plugin_version);
   proteus_plugin_loader_trusted_signer_add(loader, public_key, metadata.plugin_identifier);
-  p_toctouc_error_check(nexus_filesystem_directory_visit(&descriptor_directory, p_toctouc_descriptor_count, &before));
+  p_test_error_check(nexus_filesystem_directory_visit(&descriptor_directory, p_toctouc_descriptor_count, &before));
 
   if (nexus_strings_string_equals(mode, "signature")) {
     NexusFileHandle *file;
     byte             bad_signature = 1;
     uint64           offset;
 
-    p_toctouc_error_check(proteus_dynamic_library_create(runtime, &path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &library));
+    p_test_error_check(proteus_dynamic_library_create(runtime, &path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &library));
     p_dynamic_library_mapped_data_get(library, &mapped_data, &mapped_size);
-    p_toctouc_error_check(proteus_dynamic_library_symbol_inspect(library, PROTEUS_PLUGIN_SIGNATURE_SYMBOL, &signature_data, &signature_size));
+    p_test_error_check(proteus_dynamic_library_symbol_inspect(library, PROTEUS_PLUGIN_SIGNATURE_SYMBOL, &signature_data, &signature_size));
     offset = (uint64)((const byte *)signature_data - (const byte *)mapped_data) + NEXUS_OFFSETOF(ProteusPluginSignature, signature);
-    p_toctouc_error_check(proteus_dynamic_library_destroy(library));
+    p_test_error_check(proteus_dynamic_library_destroy(library));
     library = NULL;
-    p_toctouc_error_check(nexus_filesystem_file_open(&path, NFM_READ_BINARY_PLUS, &file));
-    p_toctouc_error_check(nexus_filesystem_file_write_at(file, &bad_signature, 1, offset));
-    p_toctouc_error_check(nexus_filesystem_file_close(file));
+    p_test_error_check(nexus_filesystem_file_open(&path, NFM_READ_BINARY_PLUS, &file));
+    p_test_error_check(nexus_filesystem_file_write_at(file, &bad_signature, 1, offset));
+    p_test_error_check(nexus_filesystem_file_close(file));
   }
 
   if (nexus_strings_string_equals(mode, "pinned-loader") || nexus_strings_string_equals(mode, "pinned-callback")) {
     error = proteus_plugin_loader_plugin_load(loader, &path, &plugin);
 
     if (nexus_strings_string_equals(mode, "pinned-loader")) {
-      p_toctouc_error_check(error);
-      p_toctouc_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
+      p_test_error_check(error);
+      p_test_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
       P_TOCTOUC_CHECK(p_toctouc_markers[2][1] == 1);
     } else {
       P_TOCTOUC_CHECK(error->code != GLOBAL_NEXUS_ERROR_SUCCESS && plugin == NULL);
@@ -182,7 +178,7 @@ int main(int argc, char **argv) {
     /* The loader must be destroyable although the image stays resident. */
     proteus_plugin_loader_destroy(loader);
     proteus_runtime_destroy(runtime);
-    p_toctouc_error_check(echo_runtime_close(echo));
+    p_test_error_check(echo_runtime_close(echo));
     echo_runtime_destroy(echo);
 
     return 0;
@@ -202,9 +198,9 @@ int main(int argc, char **argv) {
 
     /* The fault stays armed because the mount is never queried. */
     p_toctouc_fault = PTO_MOUNT_QUERY;
-    p_toctouc_error_check(proteus_plugin_loader_plugin_load(loader, &path, &plugin));
+    p_test_error_check(proteus_plugin_loader_plugin_load(loader, &path, &plugin));
     P_TOCTOUC_CHECK(p_toctouc_fault == PTO_MOUNT_QUERY);
-    p_toctouc_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
+    p_test_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
     p_toctouc_fault = (PToctoucOperation)0;
   } else if (nexus_strings_string_equals(mode, "oversize")) {
     proteus_plugin_loader_destroy(loader);
@@ -223,13 +219,13 @@ int main(int argc, char **argv) {
     for (i = 0; i < 8; i++) {
       char alias[sizeof(p_toctouc_alias)];
 
-      p_toctouc_error_check(nexus_filesystem_file_open(&foreign_path, NFM_READ_BINARY, &foreign[i]));
+      p_test_error_check(nexus_filesystem_file_open(&foreign_path, NFM_READ_BINARY, &foreign[i]));
       (void)stbsp_snprintf(alias, (int)sizeof(alias), "/proc/self/fd/%d", (int)nexus_filesystem_file_descriptor_get(foreign[i]));
       P_TOCTOUC_CHECK(dlopen(alias, RTLD_NOW | RTLD_LOCAL) != NULL);
     }
 
     for (i = 0; i < 8; i++) {
-      p_toctouc_error_check(nexus_filesystem_file_close(foreign[i]));
+      p_test_error_check(nexus_filesystem_file_close(foreign[i]));
     }
 
     error = proteus_plugin_loader_plugin_load(loader, &path, &plugin);
@@ -245,12 +241,12 @@ int main(int argc, char **argv) {
       NexusTime loaded;
       NexusTime finished;
 
-      p_toctouc_error_check(proteus_dynamic_library_create(runtime, &path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &library));
+      p_test_error_check(proteus_dynamic_library_create(runtime, &path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &library));
       captured = nexus_time_get_monotonic();
       p_dynamic_library_mapped_data_get(library, &mapped_data, &bytes);
-      p_toctouc_error_check(proteus_dynamic_library_load(library));
+      p_test_error_check(proteus_dynamic_library_load(library));
       loaded = nexus_time_get_monotonic();
-      p_toctouc_error_check(proteus_dynamic_library_destroy(library));
+      p_test_error_check(proteus_dynamic_library_destroy(library));
       finished = nexus_time_get_monotonic();
 
       if (i >= 4) {
@@ -261,10 +257,10 @@ int main(int argc, char **argv) {
     }
 
     P_TOCTOUC_CHECK(p_toctouc_markers[0][1] == 36);
-    p_toctouc_error_check(nexus_stdio_stdout_write_formatted("bytes=%llu warmup=4 samples=32 clock=monotonic units=ns\n", (unsigned long long)bytes));
+    p_test_error_check(nexus_stdio_stdout_write_formatted("bytes=%llu warmup=4 samples=32 clock=monotonic units=ns\n", (unsigned long long)bytes));
 
     for (i = 0; i < 32; i++) {
-      p_toctouc_error_check(
+      p_test_error_check(
           nexus_stdio_stdout_write_formatted("%u,%lld,%lld,%lld\n", i, (long long)elapsed[i][0], (long long)elapsed[i][1], (long long)elapsed[i][2]));
     }
   } else if (nexus_strings_string_equals(mode, "cache")) {
@@ -278,8 +274,8 @@ int main(int argc, char **argv) {
       int32     expected = i % 2U == 0U ? 1 : 2;
       int32     previous = p_toctouc_markers[0][expected];
 
-      p_toctouc_error_check(proteus_dynamic_library_create(runtime, &selected, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &library));
-      p_toctouc_error_check(proteus_dynamic_library_load(library));
+      p_test_error_check(proteus_dynamic_library_create(runtime, &selected, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &library));
+      p_test_error_check(proteus_dynamic_library_load(library));
       P_TOCTOUC_CHECK(p_toctouc_markers[0][expected] == previous + 1);
 
       if (i == 0U) {
@@ -288,7 +284,7 @@ int main(int argc, char **argv) {
         reused = TRUE;
       }
 
-      p_toctouc_error_check(proteus_dynamic_library_destroy(library));
+      p_test_error_check(proteus_dynamic_library_destroy(library));
     }
 
     P_TOCTOUC_CHECK(reused);
@@ -309,26 +305,26 @@ int main(int argc, char **argv) {
       if (nexus_strings_string_equals(mode, "map")) {
         P_TOCTOUC_CHECK(error->code != GLOBAL_NEXUS_ERROR_SUCCESS && library == NULL);
       } else {
-        p_toctouc_error_check(error);
+        p_test_error_check(error);
 
         if (nexus_strings_string_equals(mode, "split")) {
           p_toctouc_barrier_wait();
         }
 
-        p_toctouc_error_check(proteus_dynamic_library_symbol_inspect(library, PROTEUS_PLUGIN_METADATA_SYMBOL, &metadata_data, &metadata_size));
+        p_test_error_check(proteus_dynamic_library_symbol_inspect(library, PROTEUS_PLUGIN_METADATA_SYMBOL, &metadata_data, &metadata_size));
         P_TOCTOUC_CHECK(nexus_memory_bytes_equal(metadata_data, &metadata, sizeof(metadata)));
 
         if (nexus_strings_string_equals(mode, "inspection")) {
           PDynamicLibraryPlatformData *platform;
 
           p_dynamic_library_mapped_data_get(library, &mapped_data, &mapped_size);
-          p_toctouc_error_check(p_dynamic_library_platform_initialize(&path, (const byte *)mapped_data, mapped_size, NULL, &platform));
+          p_test_error_check(p_dynamic_library_platform_initialize(&path, (const byte *)mapped_data, mapped_size, NULL, &platform));
           error = p_dynamic_library_platform_load(platform);
           P_TOCTOUC_CHECK(error->code != GLOBAL_NEXUS_ERROR_SUCCESS);
           P_TOCTOUC_CHECK(p_toctouc_load_count == 0);
           p_dynamic_library_platform_deinitialize(platform);
         } else {
-          p_toctouc_error_check(proteus_dynamic_library_load(library));
+          p_test_error_check(proteus_dynamic_library_load(library));
           P_TOCTOUC_CHECK(p_toctouc_markers[0][1] == 1 && p_toctouc_markers[0][2] == 0);
         }
 
@@ -340,7 +336,7 @@ int main(int argc, char **argv) {
 
           error = proteus_dynamic_library_unload(library);
           P_TOCTOUC_CHECK(error->code != GLOBAL_NEXUS_ERROR_SUCCESS);
-          p_toctouc_error_check(nexus_filesystem_directory_visit(&descriptor_directory, p_toctouc_descriptor_count, &retained));
+          p_test_error_check(nexus_filesystem_directory_visit(&descriptor_directory, p_toctouc_descriptor_count, &retained));
           P_TOCTOUC_CHECK(retained == before + 1U);
 
           for (i = 0; i < 100; i++) {
@@ -348,12 +344,12 @@ int main(int argc, char **argv) {
             P_TOCTOUC_CHECK(error->code != GLOBAL_NEXUS_ERROR_SUCCESS);
           }
 
-          p_toctouc_error_check(nexus_filesystem_directory_visit(&descriptor_directory, p_toctouc_descriptor_count, &retries));
+          p_test_error_check(nexus_filesystem_directory_visit(&descriptor_directory, p_toctouc_descriptor_count, &retries));
           P_TOCTOUC_CHECK(retries == retained);
-          p_toctouc_error_check(proteus_dynamic_library_create(runtime, &other_path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &other));
-          p_toctouc_error_check(proteus_dynamic_library_load(other));
+          p_test_error_check(proteus_dynamic_library_create(runtime, &other_path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &other));
+          p_test_error_check(proteus_dynamic_library_load(other));
           P_TOCTOUC_CHECK(p_toctouc_markers[0][1] == 1 && p_toctouc_markers[0][2] == 1);
-          p_toctouc_error_check(proteus_dynamic_library_destroy(other));
+          p_test_error_check(proteus_dynamic_library_destroy(other));
 
           /* A NODELETE owner is intentionally retained until process exit. */
           return 0;
@@ -363,7 +359,7 @@ int main(int argc, char **argv) {
           p_toctouc_fault = nexus_strings_string_equals(mode, "close") ? PTO_CLOSE : PTO_PROBE;
           error           = proteus_dynamic_library_unload(library);
           P_TOCTOUC_CHECK(error->code != GLOBAL_NEXUS_ERROR_SUCCESS && p_toctouc_fault == 0);
-          p_toctouc_error_check(proteus_dynamic_library_unload(library));
+          p_test_error_check(proteus_dynamic_library_unload(library));
         }
 
         if (nexus_strings_string_equals(mode, "unmap") || nexus_strings_string_equals(mode, "file-close")) {
@@ -374,7 +370,7 @@ int main(int argc, char **argv) {
           P_TOCTOUC_CHECK(error->code != GLOBAL_NEXUS_ERROR_SUCCESS);
         }
 
-        p_toctouc_error_check(proteus_dynamic_library_destroy(library));
+        p_test_error_check(proteus_dynamic_library_destroy(library));
       }
     } else {
       rejected          = nexus_strings_string_equals(mode, "reject") || nexus_strings_string_equals(mode, "invalid") ||
@@ -407,23 +403,23 @@ int main(int argc, char **argv) {
         int32                 identity = p_toctouc_baseline ? 2 : 1;
         ProteusPluginMetadata admitted;
 
-        p_toctouc_error_check(error);
+        p_test_error_check(error);
         admitted = proteus_plugin_loader_plugin_metadata_get(loader, plugin);
         P_TOCTOUC_CHECK(nexus_memory_bytes_equal(&admitted, &metadata, sizeof(metadata)));
         P_TOCTOUC_CHECK(p_toctouc_markers[0][identity] == 1 && p_toctouc_markers[1][identity] == 1);
         P_TOCTOUC_CHECK(p_toctouc_markers[0][3 - identity] == 0);
-        p_toctouc_error_check(proteus_plugin_loader_plugin_unload(loader, plugin));
+        p_test_error_check(proteus_plugin_loader_plugin_unload(loader, plugin));
         P_TOCTOUC_CHECK(p_toctouc_markers[2][identity] == 1);
-        p_toctouc_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
+        p_test_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
       }
     }
   }
 
   proteus_plugin_loader_destroy(loader);
-  p_toctouc_error_check(nexus_filesystem_directory_visit(&descriptor_directory, p_toctouc_descriptor_count, &after));
+  p_test_error_check(nexus_filesystem_directory_visit(&descriptor_directory, p_toctouc_descriptor_count, &after));
   P_TOCTOUC_CHECK(after == before);
   proteus_runtime_destroy(runtime);
-  p_toctouc_error_check(echo_runtime_close(echo));
+  p_test_error_check(echo_runtime_close(echo));
   echo_runtime_destroy(echo);
 
   return 0;

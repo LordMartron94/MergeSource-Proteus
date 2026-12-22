@@ -123,7 +123,9 @@ static const ProteusPluginLifecycle p_contract_lifecycle = {p_contract_load, p_c
 #ifdef P_CONTRACT_LOG_MAJOR
 #  define P_CONTRACT_LOG_CONSTRAINT PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(P_CONTRACT_LOG_MAJOR, 0, 0))
 #elif defined(P_CONTRACT_BAD_CONSTRAINT)
-/* No form at all, as a hostile image could write. */
+/*
+No form at all, as a hostile image could write.
+*/
 #  define P_CONTRACT_LOG_CONSTRAINT {0U, 0U, 0U, 0U, {0U}}
 #else
 #  define P_CONTRACT_LOG_CONSTRAINT PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(1, 0, 0))

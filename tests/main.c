@@ -4,26 +4,14 @@
 #include <proteus.h>
 #include <proteus_plugin_api.h>
 
-static void p_test_error_check(NexusError *error) {
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-}
+#include "./p_test_support.h"
 
-static NexusError *p_test_file_hash_get(const NexusPath *path, byte out_digest[NEXUS_HASH_SHA256_SIZE]) {
-  NexusFileHandle *file;
-  void            *data;
-  uint_large       size;
-  uint_large       mapped_size;
+static void p_test_file_hash_get(const NexusPath *path, byte out_digest[NEXUS_HASH_SHA256_SIZE]) {
+  NexusFileMapping file;
 
-  p_test_error_check(nexus_filesystem_file_open(path, NFM_READ_BINARY, &file));
-  p_test_error_check(nexus_filesystem_file_size_get(file, &size));
-  p_test_error_check(nexus_memory_map(file, size, NMP_READ, NMS_PRIVATE, &data, &mapped_size));
-  p_test_error_check(nexus_hash_sha256(data, size, out_digest));
-  p_test_error_check(nexus_memory_unmap(data, mapped_size));
-  p_test_error_check(nexus_filesystem_file_close(file));
-
-  return NEXUS_PROGRAM_ERROR_SUCCESS();
+  p_test_error_check(nexus_filesystem_file_map(path, &file));
+  p_test_error_check(nexus_hash_sha256(file.data, file.size, out_digest));
+  p_test_error_check(nexus_filesystem_file_unmap(&file));
 }
 
 int main(int argc, char **argv) {
@@ -79,7 +67,7 @@ int main(int argc, char **argv) {
     byte                   seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = PROTEUS_TEST_SEED_TEXT;
     byte                   public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
 
-    p_test_error_check(p_test_file_hash_get(&reference_path, digest));
+    p_test_file_hash_get(&reference_path, digest);
     p_test_error_check(proteus_dynamic_library_create(runtime, &reference_path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &reference));
     p_test_error_check(proteus_dynamic_library_symbol_inspect(reference, PROTEUS_PLUGIN_METADATA_SYMBOL, &data, &size));
     NEXUS_PROGRAM_PRECONDITION(size == NEXUS_SIZEOF(metadata), "reference metadata size");

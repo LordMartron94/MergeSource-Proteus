@@ -68,14 +68,18 @@ typedef struct PTestCanvas PTestCanvas;
 #ifdef P_CONTRACT_FIELD_TYPE
 #  define P_TEST_RECT_FIELDS(F) F(PTestRect, int32, width) F(PTestRect, float, height)
 #else
-/* The fields are listed in one order; their offsets come from the struct. */
+/*
+The fields are listed in one order; their offsets come from the struct.
+*/
 #  define P_TEST_RECT_FIELDS(F) F(PTestRect, float, width) F(PTestRect, float, height)
 #endif
 
 #ifdef P_CONTRACT_PARAMETER_TYPE
 #  define P_TEST_DRAW(F) F(void, draw, const PTestRect *, rect, int32, scale)
 #elif defined(P_CONTRACT_SPACING)
-/* Kept by hand: the same types as below, spaced differently. */
+/*
+Kept by hand: the same types as below, spaced differently.
+*/
 #  define P_TEST_DRAW(F) F(void, draw, const PTestRect *, rect, PTestScalar, scale)
 #else
 #  define P_TEST_DRAW(F) F(void, draw, const PTestRect *, rect, PTestScalar, scale)
@@ -101,10 +105,14 @@ typedef struct PTestCanvas PTestCanvas;
 
 PROTEUS_INTERFACE_DEFINE(PTestShapes, "test.shapes", 1, 0, P_TEST_SHAPES_FUNCTIONS, P_TEST_SHAPES_TYPES)
 
-/* What imports_get reports about the functions the plugin was given. */
+/*
+What imports_get reports about the functions the plugin was given.
+*/
 #define P_TEST_LOG_WRITE_PRESENT 1
 #define P_TEST_LOG_FLUSH_PRESENT 2
 #define P_TEST_CLOCK_PRESENT     4
 
-/* Exported by the test host; the fixtures' constructors call it. */
+/*
+Exported by the test host; the fixtures' constructors call it.
+*/
 extern void p_contract_tests_mark(void);

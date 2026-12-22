@@ -40,7 +40,9 @@ static int32 p_replacement_build(void *context) {
 }
 
 #ifdef P_REPLACEMENT_OTHER_SCHEMA
-/* Never called: the host refuses the build. */
+/*
+Never called: the host refuses the build.
+*/
 static int32 p_replacement_add(void *context, uint32 amount) {
   (void)context;
   (void)amount;
@@ -56,7 +58,31 @@ static int32 p_replacement_add(void *context, int32 amount) {
 }
 #endif
 
+#ifdef P_REPLACEMENT_WIDE
+#  ifdef P_REPLACEMENT_OTHER_EXTRA
+/*
+Never called: the host refuses the build.
+*/
+static int32 p_replacement_scale(void *context, uint32 factor) {
+  (void)context;
+  (void)factor;
+
+  return 0;
+}
+#  else
+static int32 p_replacement_scale(void *context, int32 factor) {
+  (void)context;
+
+  return p_replacement_count * factor;
+}
+#  endif
+
+PROTEUS_EXPORT_DEFINE(PTestCounterWide) = {NULL, p_replacement_build, p_replacement_add, p_replacement_scale};
+#  define P_REPLACEMENT_COUNTER PTestCounterWide
+#else
 PROTEUS_EXPORT_DEFINE(PTestCounter) = {NULL, p_replacement_build, p_replacement_add};
+#  define P_REPLACEMENT_COUNTER PTestCounter
+#endif
 
 #ifdef P_REPLACEMENT_EXTRA
 static int32 p_replacement_answer(void *context) {
@@ -75,7 +101,7 @@ static NexusError *p_replacement_load(const ProteusState *state, void **out_user
   P_REPLACEMENT_NOTE("load");
 
 #ifdef P_REPLACEMENT_FAIL_LOAD
-  return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "cannot start");
+  return PROTEUS_PLUGIN_FAILURE("cannot start");
 #endif
 
 #ifdef P_REPLACEMENT_STATELESS
@@ -143,8 +169,13 @@ static NexusError *p_replacement_resume(void *user_data) {
 static const ProteusPluginLifecycle p_replacement_lifecycle = {p_replacement_load, p_replacement_unload, p_replacement_suspend, p_replacement_resume};
 #endif
 
+/*
+The list macro names an interface by token, so the chosen name is expanded first.
+*/
+#define P_REPLACEMENT_PROVIDE_(P, name) P(name)
+
 #define P_REPLACEMENT_REQUIRES(R) R(PTestJournal, PROTEUS_REQUIRED, PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(1, 0, 0)))
-#define P_REPLACEMENT_PROVIDES(P) P(PTestCounter) P_REPLACEMENT_EXTRA_PROVIDES(P)
+#define P_REPLACEMENT_PROVIDES(P) P_REPLACEMENT_PROVIDE_(P, P_REPLACEMENT_COUNTER) P_REPLACEMENT_EXTRA_PROVIDES(P)
 
 PROTEUS_PLUGIN_DEFINE("Replacement fixture", P_REPLACEMENT_IDENTIFIER, PROTEUS_VERSION(1, P_REPLACEMENT_BUILD, 0), P_REPLACEMENT_REQUIRES,
                       P_REPLACEMENT_PROVIDES, p_replacement_lifecycle);

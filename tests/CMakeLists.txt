@@ -194,8 +194,8 @@ function(proteus_contract_fixture name)
     target_link_libraries(proteus_contract_${name} PRIVATE MergeSource::Options Proteus::PluginAPI)
     set_target_properties(proteus_contract_${name} PROPERTIES C_VISIBILITY_PRESET hidden)
     target_compile_definitions(proteus_contract_${name} PRIVATE ${ARGN})
-    # The hostile one stays unsigned: the tests rewrite copies of its bytes.
-    if(NOT "${name}" STREQUAL "hostile")
+    # The hostile ones stay unsigned: the tests rewrite copies of their bytes.
+    if(NOT "${name}" MATCHES "^hostile")
         add_dependencies(proteus_contract_${name} proteus_sign)
         add_custom_command(TARGET proteus_contract_${name} POST_BUILD
             COMMAND "$<TARGET_FILE:proteus_sign>" "$<TARGET_FILE:proteus_contract_${name}>" "${PROTEUS_TEST_SEED}"
@@ -221,8 +221,12 @@ foreach(variant IN ITEMS spacing parameter_type return_type parameter_count func
 endforeach()
 
 proteus_contract_fixture(no_schema P_CONTRACT_SHAPES=1 PROTEUS_SCHEMAS=0)
+proteus_contract_fixture(no_schema_field_order P_CONTRACT_SHAPES=1 PROTEUS_SCHEMAS=0 P_CONTRACT_FIELD_ORDER=1)
 
 proteus_contract_fixture(hostile P_CONTRACT_SHAPES=1)
+# The other symbol hash table format.
+proteus_contract_fixture(hostile_sysv P_CONTRACT_SHAPES=1)
+target_link_options(proteus_contract_hostile_sysv PRIVATE "-Wl,--hash-style=sysv")
 target_compile_definitions(proteus_contract_tests PRIVATE P_CONTRACT_MUTATED_PATH="${CMAKE_CURRENT_BINARY_DIR}/mutated.so")
 
 add_test(NAME proteus_contract COMMAND proteus_contract_tests)
@@ -259,6 +263,9 @@ proteus_replacement_fixture(stranger 5 P_REPLACEMENT_IDENTIFIER="proteus.test.st
 proteus_replacement_fixture(fail_resume 3 P_REPLACEMENT_FAIL_RESUME=1)
 proteus_replacement_fixture(other_state 4 P_REPLACEMENT_STATE_VERSION=2U)
 proteus_replacement_fixture(other_schema 6 P_REPLACEMENT_OTHER_SCHEMA=1)
+proteus_replacement_fixture(wide_1 1 P_REPLACEMENT_WIDE=1)
+proteus_replacement_fixture(wide_2 2 P_REPLACEMENT_WIDE=1)
+proteus_replacement_fixture(wide_other 7 P_REPLACEMENT_WIDE=1 P_REPLACEMENT_OTHER_EXTRA=1)
 
 add_test(NAME proteus_replacement COMMAND proteus_replacement_tests)
 

@@ -19,10 +19,18 @@ The host publishes a header with its interfaces. Include it, along with
    both interface lists and the lifecycle.
 
 Every function in an imported table that the host does not have is `NULL`, and
-an absent optional interface is all `NULL`. Check before calling.
+an absent optional interface is all `NULL`. Compare the function itself before
+calling; `context` may be `NULL` in an interface that is present:
+
+```c
+if (AppMetrics_import.count != NULL) {
+  AppMetrics_import.count(AppMetrics_import.context, "greet");
+}
+```
 
 Choose an identifier you control, such as `com.example.greeter`. Hosts register
-trust by it, and a replacement must keep it.
+trust by it, and a replacement must keep it. A `#define` for it in the header
+you share with the host saves the two from spelling it differently.
 
 ## Lifecycle
 
@@ -33,9 +41,11 @@ trust by it, and a replacement must keep it.
 | `suspend` | before your replacement loads | with `resume`, or neither |
 | `resume` | when your replacement failed to load | with `suspend`, or neither |
 
-Each returns `NEXUS_PROGRAM_ERROR_SUCCESS()` or a Nexus error. To report your
-own errors, define a list with `NEXUS_ERROR_FACILITY_DEFINE`, as the counter
-example does. The host logs your error and returns a Proteus code.
+Each returns `NEXUS_PROGRAM_ERROR_SUCCESS()` or a Nexus error. To fail with a
+message, `return PROTEUS_PLUGIN_FAILURE("unknown state version");`. `NULL` also
+counts as a failure and says nothing. For error codes of your own, define a list
+with `NEXUS_ERROR_FACILITY_DEFINE`. The host logs your error and returns a
+Proteus code.
 
 - `unload` must leave nothing running: stop your threads and remove anything
   that points into your image. It must also work on a suspended instance.
@@ -75,6 +85,11 @@ it with the same CMake build type as the host, because Nexus changes its public
 definitions between Debug and Release.
 
 Link as little as you can. A host may refuse any library it has not listed.
+A plugin linked with `Proteus::PluginAPI` names `libc.so.6` and, because a
+callback's success value lives in Nexus, `libnexus.so`; it can also name
+`libecho.so`, which the target links, unless your linker drops unused libraries.
+Hosts that restrict dependencies need those listed. `readelf -d my_plugin.so`
+shows the names.
 Sibling libraries found through `$ORIGIN` do not resolve, because Proteus loads
 a copy of your file from memory.
 

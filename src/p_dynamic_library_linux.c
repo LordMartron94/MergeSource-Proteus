@@ -37,6 +37,33 @@ struct PDynamicLibraryPlatformData {
 
 /* manual/reference: https://refspecs.linuxfoundation.org/elf/elf.pdf */
 
+/*
+Summary: read the entry at *cursor, a byte offset into the dynamic table, and
+move past it. FALSE when no whole entry is left.
+*/
+static boolean p_dynamic_library_platform_dynamic_entry_next(NexusByteReader *reader, const byte *table, uint64 table_size, uint64 *cursor,
+                                                             int64 *out_tag, uint64 *out_value) {
+#  if NEXUS_ARCHITECTURE_BITS_NATIVE == 32
+  if (table_size - *cursor < 8) {
+    return FALSE;
+  }
+
+  *out_tag   = nexus_bits_reader_int32_read(reader, table + *cursor);
+  *out_value = nexus_bits_reader_uint32_read(reader, table + *cursor + 4);
+  *cursor += 8;
+#  else
+  if (table_size - *cursor < 16) {
+    return FALSE;
+  }
+
+  *out_tag   = nexus_bits_reader_int64_read(reader, table + *cursor);
+  *out_value = nexus_bits_reader_uint64_read(reader, table + *cursor + 8);
+  *cursor += 16;
+#  endif
+
+  return TRUE;
+}
+
 NexusError *p_dynamic_library_platform_initialize(const NexusPath *library_path, const byte *mapped_data, uint_large mapped_data_size,
                                                   NexusFileHandle *load_snapshot, PDynamicLibraryPlatformData **out_platform_data) {
   ProteusBitsKind bits_kind;
@@ -230,34 +257,14 @@ NexusError *p_dynamic_library_platform_initialize(const NexusPath *library_path,
     {
       boolean null_found;
       uint64  cursor;
+      int64   dynamic_tag;
+      uint64  dynamic_value;
 
       cursor     = 0;
       null_found = FALSE;
 
-      for (;;) {
-        int64  dynamic_tag;
-        uint64 dynamic_value;
-
-        if (bits_kind == PBK_32_BITS) {
-          if ((dynamic_size - cursor) < 8) {
-            break;
-          }
-
-          dynamic_tag   = nexus_bits_reader_int32_read(&reader, &mapped_data[dynamic_offset + cursor + 0x00]);
-          dynamic_value = nexus_bits_reader_uint32_read(&reader, &mapped_data[dynamic_offset + cursor + 0x04]);
-
-          cursor += 8;
-        } else {
-          if ((dynamic_size - cursor) < 16) {
-            break;
-          }
-
-          dynamic_tag   = nexus_bits_reader_int64_read(&reader, &mapped_data[dynamic_offset + cursor + 0x00]);
-          dynamic_value = nexus_bits_reader_uint64_read(&reader, &mapped_data[dynamic_offset + cursor + 0x08]);
-
-          cursor += 16;
-        }
-
+      while (
+          p_dynamic_library_platform_dynamic_entry_next(&reader, &mapped_data[dynamic_offset], dynamic_size, &cursor, &dynamic_tag, &dynamic_value)) {
         if (dynamic_tag == DT_NULL) {
           null_found = TRUE;
           break;
@@ -490,7 +497,49 @@ static boolean p_dynamic_library_platform_address_resolve(PDynamicLibraryPlatfor
 
 /* --- DEPENDENCY INSPECTION --- */
 
-/* The cursor is a byte offset into the dynamic table. */
+/*
+Summary: TRUE when every PT_LOAD takes whole pages of its own, in address order.
+Description:
+  The native loader maps and zero-fills by the page, so a later segment that
+  shares one replaces bytes of an earlier segment that were read from the file.
+*/
+static boolean p_dynamic_library_platform_segments_separate(PDynamicLibraryPlatformData *platform_data) {
+  NexusByteReader *reader = &platform_data->reader;
+  uint64           page   = nexus_memory_page_size_get();
+  uint64           taken  = 0; /* The end of the last page of the segments so far. */
+  uint16           i;
+
+  for (i = 0; i < platform_data->program_entry_count; i++) {
+    const byte *header = &platform_data->mapped_data[platform_data->program_offset + ((uint64)platform_data->program_entry_size * i)];
+    uint64      address;
+    uint64      memory_size;
+
+    if (nexus_bits_reader_uint32_read(reader, header) != PT_LOAD) {
+      continue;
+    }
+
+#  if NEXUS_ARCHITECTURE_BITS_NATIVE == 32
+    address     = nexus_bits_reader_uint32_read(reader, header + 0x08);
+    memory_size = nexus_bits_reader_uint32_read(reader, header + 0x14);
+#  else
+    address     = nexus_bits_reader_uint64_read(reader, header + 0x10);
+    memory_size = nexus_bits_reader_uint64_read(reader, header + 0x28);
+#  endif
+
+    if (address - (address % page) < taken || address > ~(uint64)0 - page || memory_size > ~(uint64)0 - page - address) {
+      return FALSE;
+    }
+
+    taken = address + memory_size + (page - 1U);
+    taken -= taken % page;
+  }
+
+  return TRUE;
+}
+
+/*
+The cursor is a byte offset into the dynamic table.
+*/
 NexusError *p_dynamic_library_platform_dependency_next(PDynamicLibraryPlatformData *platform_data, uint64 *cursor, const char **out_name) {
   NexusByteReader *reader;
   const byte      *string_table = NULL;
@@ -500,7 +549,9 @@ NexusError *p_dynamic_library_platform_dependency_next(PDynamicLibraryPlatformDa
   uint64           dynamic_address = 0;
   uint64           string_address  = 0;
   uint64           string_size     = 0;
-  uint64           entry_offset;
+  uint64           entry_offset    = 0;
+  int64            tag             = DT_NULL;
+  uint64           value           = 0;
   uint64           name_offset;
   uint64           name_end;
   uint32           dynamic_count     = 0;
@@ -538,37 +589,17 @@ NexusError *p_dynamic_library_platform_dependency_next(PDynamicLibraryPlatformDa
     dynamic_count++;
   }
 
-  if (dynamic_count != 1U || !p_dynamic_library_platform_address_resolve(platform_data, dynamic_address, &mapped_dynamic, &mapped_dynamic_size) ||
+  if (!p_dynamic_library_platform_segments_separate(platform_data) || dynamic_count != 1U ||
+      !p_dynamic_library_platform_address_resolve(platform_data, dynamic_address, &mapped_dynamic, &mapped_dynamic_size) ||
       mapped_dynamic != platform_data->mapped_data + platform_data->dynamic_offset) {
     goto invalid;
   }
 
   /* --- DYNAMIC TABLE --- */
 
-  for (entry_offset = 0;;) {
-    const byte *entry = &platform_data->mapped_data[platform_data->dynamic_offset + entry_offset];
-    int64       tag;
-    uint64      value;
-
-    /* Initialization already checked the complete entries and terminator. */
-#  if NEXUS_ARCHITECTURE_BITS_NATIVE == 32
-    if (platform_data->dynamic_size - entry_offset < 8) {
-      goto invalid;
-    }
-
-    tag   = nexus_bits_reader_int32_read(reader, entry);
-    value = nexus_bits_reader_uint32_read(reader, entry + 4);
-    entry_offset += 8;
-#  else
-    if (platform_data->dynamic_size - entry_offset < 16) {
-      goto invalid;
-    }
-
-    tag   = nexus_bits_reader_int64_read(reader, entry);
-    value = nexus_bits_reader_uint64_read(reader, entry + 8);
-    entry_offset += 16;
-#  endif
-
+  /* Initialization already found the terminator, so the walk ends at it. */
+  while (p_dynamic_library_platform_dynamic_entry_next(reader, &platform_data->mapped_data[platform_data->dynamic_offset],
+                                                       platform_data->dynamic_size, &entry_offset, &tag, &value)) {
     if (tag == DT_NULL) {
       break;
     }
@@ -643,6 +674,8 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
   boolean              symbol_entry_size_found = FALSE;
   boolean              string_size_found       = FALSE;
   uint64               cursor;
+  int64                tag;
+  uint64               value;
   uint64               symbol_limit;
   uint64               symbol_index;
   uint64               chain_offset;
@@ -669,29 +702,10 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
   reader = &platform_data->reader;
 
   /* --- DYNAMIC TABLE --- */
-  for (cursor = 0; cursor < platform_data->dynamic_size;) {
-    const byte *entry = &platform_data->mapped_data[platform_data->dynamic_offset + cursor];
-    int64       tag;
-    uint64      value;
+  cursor = 0;
 
-    /* Initialization already checked the complete entries and terminator. */
-#  if NEXUS_ARCHITECTURE_BITS_NATIVE == 32
-    if (platform_data->dynamic_size - cursor < 8) {
-      goto invalid;
-    }
-
-    tag   = nexus_bits_reader_int32_read(reader, entry);
-    value = nexus_bits_reader_uint32_read(reader, entry + 4);
-    cursor += 8;
-#  else
-    if (platform_data->dynamic_size - cursor < 16) {
-      goto invalid;
-    }
-
-    tag   = nexus_bits_reader_int64_read(reader, entry);
-    value = nexus_bits_reader_uint64_read(reader, entry + 8);
-    cursor += 16;
-#  endif
+  while (p_dynamic_library_platform_dynamic_entry_next(reader, &platform_data->mapped_data[platform_data->dynamic_offset],
+                                                       platform_data->dynamic_size, &cursor, &tag, &value)) {
     if (tag == DT_NULL) {
       dynamic_terminated = TRUE;
       break;

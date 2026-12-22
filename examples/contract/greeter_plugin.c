@@ -3,7 +3,9 @@
 
 #include "greeter_api.h"
 
-/* Proteus fills this with the host's functions before load runs. */
+/*
+Proteus fills this with the host's functions before load runs.
+*/
 PROTEUS_IMPORT_DEFINE(ExampleLog);
 
 static void greeter_greet(void *context, const char *name) {
@@ -15,7 +17,9 @@ static void greeter_greet(void *context, const char *name) {
   ExampleLog_import.write(ExampleLog_import.context, line);
 }
 
-/* The first member is the context; this plugin needs none. */
+/*
+The first member is the context; this plugin needs none.
+*/
 PROTEUS_EXPORT_DEFINE(ExampleGreeter) = {NULL, greeter_greet};
 
 static NexusError *greeter_load(const ProteusState *state, void **out_user_data) {

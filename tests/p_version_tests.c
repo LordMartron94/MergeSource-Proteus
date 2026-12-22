@@ -5,6 +5,7 @@
 #include <proteus_plugin_api.h>
 
 #include "./p_version_test_api.h"
+#include "./p_test_support.h"
 
 #define P_VERSION_CHECK(condition)                                                                                                                   \
   do {                                                                                                                                               \
@@ -19,15 +20,11 @@ void p_version_tests_mark(void) {
   p_version_constructed++;
 }
 
-static void p_version_error_check(NexusError *error) {
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-}
-
 /*
-Summary: TRUE when a loader holding the constraint admits the fixture, whose
-version is 1.4.2. A refusal must be the version's and must run no plugin code.
+Summary: TRUE when a loader holding the constraint admits the fixture.
+Description:
+  The fixture's version is 1.4.2. A refusal must be the version's and must run no
+  plugin code.
 */
 static boolean p_version_load_check(ProteusRuntime *runtime, const char *identifier, ProteusVersionConstraint constraint) {
   PPluginLoaderConfiguration configuration;
@@ -48,7 +45,7 @@ static boolean p_version_load_check(ProteusRuntime *runtime, const char *identif
 
   if (admitted) {
     P_VERSION_CHECK(p_version_constructed == constructed + 1U);
-    p_version_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
+    p_test_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
   } else {
     P_VERSION_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_REJECTED_VERSION);
     P_VERSION_CHECK(plugin == NULL);
@@ -132,6 +129,22 @@ static void p_version_exclusions(ProteusRuntime *runtime) {
   P_VERSION_CHECK(p_version_load_check(runtime, "com.acme.version", last));
 }
 
+/*
+The initialisers count their exclusions themselves.
+*/
+static void p_version_excluding_initialisers(ProteusRuntime *runtime) {
+  ProteusVersionConstraint compatible = PROTEUS_VERSION_COMPATIBLE_EXCLUDING(PROTEUS_VERSION(1, 0, 0), PROTEUS_VERSION(1, 4, 2));
+  ProteusVersionConstraint minimum = PROTEUS_VERSION_MINIMUM_EXCLUDING(PROTEUS_VERSION(1, 0, 0), PROTEUS_VERSION(1, 2, 0), PROTEUS_VERSION(1, 4, 2));
+  ProteusVersionConstraint range   = PROTEUS_VERSION_RANGE_EXCLUDING(
+      PROTEUS_VERSION(1, 0, 0), PROTEUS_VERSION(2, 0, 0), PROTEUS_VERSION(1, 1, 0), PROTEUS_VERSION(1, 1, 1), PROTEUS_VERSION(1, 1, 2),
+      PROTEUS_VERSION(1, 2, 0), PROTEUS_VERSION(1, 2, 1), PROTEUS_VERSION(1, 3, 0), PROTEUS_VERSION(1, 4, 1), PROTEUS_VERSION(1, 4, 2));
+
+  P_VERSION_CHECK(compatible.excluded_count == 1U && minimum.excluded_count == 2U && range.excluded_count == 8U);
+  P_VERSION_CHECK(!p_version_load_check(runtime, "com.acme.version", compatible));
+  P_VERSION_CHECK(!p_version_load_check(runtime, "com.acme.version", minimum));
+  P_VERSION_CHECK(!p_version_load_check(runtime, "com.acme.version", range));
+}
+
 static void p_version_identifier_scope(ProteusRuntime *runtime) {
   ProteusVersionConstraint none = PROTEUS_VERSION_EXACT(PROTEUS_VERSION(9, 0, 0));
 
@@ -139,7 +152,9 @@ static void p_version_identifier_scope(ProteusRuntime *runtime) {
   P_VERSION_CHECK(p_version_load_check(runtime, "com.acme.*", none));
 }
 
-/* A later constraint replaces the earlier one and leaves loaded plugins running. */
+/*
+A later constraint replaces the earlier one and leaves loaded plugins running.
+*/
 static void p_version_reset(ProteusRuntime *runtime) {
   PPluginLoaderConfiguration configuration;
   PPluginLoader             *loader;
@@ -153,7 +168,7 @@ static void p_version_reset(ProteusRuntime *runtime) {
   configuration.security_policy.allow_unauthenticated = TRUE;
   loader                                              = proteus_plugin_loader_create(runtime, configuration);
   proteus_plugin_loader_plugin_constraint_set(loader, "com.acme.version", &constraint);
-  p_version_error_check(proteus_plugin_loader_plugin_load(loader, &path, &first));
+  p_test_error_check(proteus_plugin_loader_plugin_load(loader, &path, &first));
 
   constraint.minimum = PROTEUS_VERSION(9, 0, 0);
   proteus_plugin_loader_plugin_constraint_set(loader, "com.acme.version", &constraint);
@@ -161,7 +176,7 @@ static void p_version_reset(ProteusRuntime *runtime) {
 
   P_VERSION_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_REJECTED_VERSION);
 
-  p_version_error_check(proteus_plugin_loader_plugin_destroy(loader, first));
+  p_test_error_check(proteus_plugin_loader_plugin_destroy(loader, first));
   proteus_plugin_loader_destroy(loader);
 }
 
@@ -169,8 +184,8 @@ int main(void) {
   EchoRuntime    *echo;
   ProteusRuntime *runtime;
 
-  p_version_error_check(echo_runtime_create(NULL, &echo));
-  p_version_error_check(echo_runtime_start(echo));
+  p_test_error_check(echo_runtime_create(NULL, &echo));
+  p_test_error_check(echo_runtime_start(echo));
   runtime = proteus_runtime_create(echo, NULL);
 
   p_version_exact(runtime);
@@ -178,11 +193,12 @@ int main(void) {
   p_version_minimum(runtime);
   p_version_range(runtime);
   p_version_exclusions(runtime);
+  p_version_excluding_initialisers(runtime);
   p_version_identifier_scope(runtime);
   p_version_reset(runtime);
 
   proteus_runtime_destroy(runtime);
-  p_version_error_check(echo_runtime_close(echo));
+  p_test_error_check(echo_runtime_close(echo));
   echo_runtime_destroy(echo);
 
   return 0;

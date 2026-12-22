@@ -47,7 +47,9 @@ static int32 p_benchmark_sample_compare(const void *left, const void *right, voi
   return (a > b) - (a < b);
 }
 
-/* Summary: microseconds from start until now. */
+/*
+Summary: microseconds from start until now.
+*/
 static real64 p_benchmark_elapsed_get(NexusTime start) {
   return (real64)nexus_time_duration_between(start, nexus_time_get_monotonic()).nanoseconds / 1000.0;
 }

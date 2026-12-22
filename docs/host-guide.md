@@ -4,18 +4,118 @@ For the application that loads plugins. The complete programs are
 `examples/contract/greeter_host.c` and `examples/replacement/counter_host.c`;
 `proteus.h` states the exact contract of each function.
 
+## A minimal host
+
+This is a whole program. It loads the plugin of
+`examples/contract/greeter_plugin.c`, whose header `greeter_api.h` it includes,
+and takes the plugin's path and the signer's public key as arguments.
+
+```c
+#include <nexus.h>
+#include <echo.h>
+
+#include <proteus.h>
+
+#include "greeter_api.h"
+
+static void host_log_write(void *context, const char *text) {
+  (void)context;
+  (void)!nexus_stdio_stdout_write_formatted("plugin says: %s\n", text);
+}
+
+/* TRUE on success; otherwise prints the error with its causes. */
+static boolean host_check(NexusError *error) {
+  char buffer[2048];
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return TRUE;
+  }
+
+  (void)!nexus_program_errors_error_print(error, buffer, NEXUS_SIZEOF(buffer));
+  buffer[NEXUS_SIZEOF(buffer) - 1U] = '\0';
+  (void)!nexus_stdio_stderr_write_formatted("%s\n", buffer);
+
+  return FALSE;
+}
+
+int main(int argc, char **argv) {
+  EchoRuntimeConfiguration echo_configuration = echo_runtime_configuration_default();
+  EchoRuntime             *echo;
+  EchoSink                *sink;
+  ProteusRuntime          *runtime;
+
+  PPluginLoaderConfiguration configuration;
+  PPluginLoader             *loader;
+  PPlugin                   *plugin;
+
+  ExampleLog     log = {NULL, host_log_write};
+  ExampleGreeter greeter;
+
+  NexusPath path;
+  int       result = 1;
+
+  if (argc != 3) {
+    return 1;
+  }
+
+  /* Proteus logs through Echo. Lines appear only with a registered sink and a
+     started runtime. */
+  if (!host_check(echo_runtime_create(&echo_configuration, &echo)) ||
+      !host_check(echo_sink_simple_terminal_create(NULL, NULL, NTP_MILLI_SECOND, &sink)) ||
+      !host_check(echo_runtime_sink_register(echo, sink)) || !host_check(echo_runtime_start(echo))) {
+    return 1;
+  }
+
+  runtime = proteus_runtime_create(echo, NULL);
+  nexus_memory_object_clear(configuration);
+  loader = proteus_plugin_loader_create(runtime, configuration);
+
+  if (host_check(proteus_plugin_loader_trusted_signer_add_from_string(loader, argv[2], "com.example.greeter"))) {
+    PROTEUS_PROVIDE(loader, ExampleLog, &log);
+    PROTEUS_REQUIRE(loader, ExampleGreeter, NULL, PROTEUS_REQUIRED);
+
+    path = nexus_filesystem_path_create(argv[1]);
+
+    if (host_check(proteus_plugin_loader_plugin_load(loader, &path, &plugin))) {
+      if (host_check(PROTEUS_BIND(loader, plugin, ExampleGreeter, &greeter))) {
+        greeter.greet(greeter.context, "world");
+        result = 0;
+      }
+
+      if (!host_check(proteus_plugin_loader_plugin_destroy(loader, plugin))) {
+        return 1; /* The loader may not be destroyed while it owns a plugin. */
+      }
+    }
+  }
+
+  proteus_plugin_loader_destroy(loader);
+  proteus_runtime_destroy(runtime);
+
+  if (!host_check(echo_runtime_close(echo))) {
+    return 1;
+  }
+
+  echo_runtime_destroy(echo);
+
+  return result;
+}
+```
+
+Link it with `Proteus::Proteus`.
+
 ## Order of work
 
-1. Create an Echo runtime, then `proteus_runtime_create`, then
-   `proteus_plugin_loader_create`.
+1. Create an Echo runtime, register a sink and start it. Then
+   `proteus_runtime_create`, then `proteus_plugin_loader_create`.
 2. Register trust, version constraints and allowed dependencies on the loader.
 3. State the interfaces: `PROTEUS_PROVIDE` for what you offer,
    `PROTEUS_REQUIRE` for what you expect.
 4. `proteus_plugin_loader_plugin_load`, then `PROTEUS_BIND` for each interface
    you want to call.
 5. Call through the table: `greeter.greet(greeter.context, "world")`.
-6. `proteus_plugin_loader_plugin_destroy` for every plugin, then destroy the
-   loader, the Proteus runtime and the Echo runtime, in that order.
+6. `proteus_plugin_loader_plugin_destroy` for every plugin, then
+   `proteus_plugin_loader_destroy`, `proteus_runtime_destroy`,
+   `echo_runtime_close` and `echo_runtime_destroy`, in that order.
 
 Registrations apply to loads made after them. Proteus stores nothing on disk
 and starts no thread. It takes no locks, so serialize your calls on a loader.
@@ -64,10 +164,24 @@ Versions are written `PROTEUS_VERSION(major, minor, patch)`. A
 range) and may exclude up to 8 versions. To keep a flawed plugin version out:
 
 ```c
-ProteusVersionConstraint constraint = {PVF_MINIMUM, 1, PROTEUS_VERSION(1, 0, 0), 0, {PROTEUS_VERSION(1, 2, 0)}};
+ProteusVersionConstraint constraint =
+    PROTEUS_VERSION_MINIMUM_EXCLUDING(PROTEUS_VERSION(1, 0, 0), PROTEUS_VERSION(1, 2, 0));
 
 proteus_plugin_loader_plugin_constraint_set(loader, "com.acme.export", &constraint);
 ```
+
+`PROTEUS_VERSION_COMPATIBLE_EXCLUDING` and `PROTEUS_VERSION_RANGE_EXCLUDING`
+work the same way and count the exclusions for you.
+
+A plugin's identifier appears in the plugin, and in the host's trust and
+constraints. Keep it in one place, the header the two share:
+
+```c
+#define EXAMPLE_GREETER_IDENTIFIER "com.example.greeter"
+```
+
+Pass that name to `PROTEUS_PLUGIN_DEFINE`, `trusted_signer_add` and
+`plugin_constraint_set`.
 
 ## Interfaces
 
@@ -85,13 +199,47 @@ Publish one header that defines your interfaces with
 - A function your header has and the plugin's does not is `NULL` in the bound
   table. Check before calling anything added in a later minor version.
 
+An interface has a version too, and `PROTEUS_REQUIRE` takes any constraint:
+
+```c
+ProteusVersionConstraint range = PROTEUS_VERSION_RANGE(PROTEUS_VERSION(1, 0, 0), PROTEUS_VERSION(1, 5, 0));
+
+PROTEUS_REQUIRE(loader, ExampleGreeter, &range, PROTEUS_REQUIRED);
+```
+
+To test for an optional interface, or a function of a later version, compare the
+function itself. An absent interface is zero throughout, and `context` may be
+`NULL` in one that is present:
+
+```c
+if (metrics.count != NULL) {
+  metrics.count(metrics.context, "greet");
+}
+```
+
+Several binds need no cleanup of their own, because destroying the plugin zeroes
+every table bound to it. Chain them, and destroy on either path:
+
+```c
+if (host_check(proteus_plugin_loader_plugin_load(loader, &path, &plugin))) {
+  if (host_check(PROTEUS_BIND(loader, plugin, ExampleGreeter, &greeter)) &&
+      host_check(PROTEUS_BIND(loader, plugin, ExampleMetrics, &metrics))) {
+    run(&greeter, &metrics);
+  }
+
+  (void)host_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
+}
+```
+
 A later minor version may only append functions. Raise the major version for
 any other change, and do not write a constraint that accepts two major versions
 unless their tables begin the same way.
 
 Function signatures are compared when both sides compiled their schema in,
-which is the default. `pedantic_mode` requires it, and requires every type that
-is not a scalar to appear in the interface's type list.
+which is the default. Building with `PROTEUS_SCHEMAS` as `0` leaves signatures
+out and keeps the layouts of listed structs, which are still compared.
+`pedantic_mode` requires signatures, and requires every type that is not a
+scalar to appear in the interface's type list.
 
 ## Native dependencies
 
@@ -137,7 +285,8 @@ Call it when no call into the plugin is in progress and none can start until it
 returns. Proteus does not track calls.
 
 The new file is admitted and checked like a load, and must have the same plugin
-identifier. Unless `allow_downgrade` is set, its version may not be lower. Then
+identifier. It must also match the schema of every table bound to the old
+plugin, which may be of a later minor version than you require. Unless `allow_downgrade` is set, its version may not be lower. Then
 the old plugin suspends (if it has `suspend`), the new one loads from a copy of
 its state, the bound tables are rewritten and the old one unloads. The plugin
 handle stays the same.

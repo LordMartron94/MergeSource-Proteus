@@ -1,8 +1,10 @@
 #include <nexus.h>
 #include <proteus_plugin_api.h>
 
-/* File-backed bytes that the native loader maps but never reads, so that the
-   image grows without adding code, relocations or constructors. */
+/*
+File-backed bytes that the native loader maps but never reads, so that the
+image grows without adding code, relocations or constructors.
+*/
 #if P_BENCHMARK_PADDING_SIZE > 0
 PROTEUS_PLUGIN_EXPORT const byte proteus_benchmark_padding[P_BENCHMARK_PADDING_SIZE] = {1U}; /* NOLINT(misc-use-internal-linkage) */
 #endif

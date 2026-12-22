@@ -4,6 +4,8 @@
 #include <proteus.h>
 #include <proteus_plugin_api.h>
 
+#include "./p_test_support.h"
+
 #define P_TRUST_CHECK(condition)                                                                                                                     \
   do {                                                                                                                                               \
     if (!(condition)) {                                                                                                                              \
@@ -11,13 +13,9 @@
     }                                                                                                                                                \
   } while (0)
 
-static void p_trust_error_check(NexusError *error) {
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-}
-
-/* Summary: TRUE when the loader admits the plugin file; an admitted plugin is destroyed again. */
+/*
+Summary: TRUE when the loader admits the plugin file; an admitted plugin is destroyed again.
+*/
 static boolean p_trust_load_check(PPluginLoader *loader, const char *plugin_path) {
   NexusPath   path   = nexus_filesystem_path_create(plugin_path);
   PPlugin    *plugin = NULL;
@@ -32,25 +30,19 @@ static boolean p_trust_load_check(PPluginLoader *loader, const char *plugin_path
     return FALSE;
   }
 
-  p_trust_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
+  p_test_error_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
 
   return TRUE;
 }
 
 static void p_trust_hash_add(PPluginLoader *loader, const char *plugin_path, const char *identifier) {
   NexusPath        path = nexus_filesystem_path_create(plugin_path);
-  NexusFileHandle *file;
-  void            *data;
-  uint_large       size;
-  uint_large       mapped_size;
+  NexusFileMapping file;
   byte             digest[NEXUS_HASH_SHA256_SIZE];
 
-  p_trust_error_check(nexus_filesystem_file_open(&path, NFM_READ_BINARY, &file));
-  p_trust_error_check(nexus_filesystem_file_size_get(file, &size));
-  p_trust_error_check(nexus_memory_map(file, size, NMP_READ, NMS_PRIVATE, &data, &mapped_size));
-  p_trust_error_check(nexus_hash_sha256(data, size, digest));
-  p_trust_error_check(nexus_memory_unmap(data, mapped_size));
-  p_trust_error_check(nexus_filesystem_file_close(file));
+  p_test_error_check(nexus_filesystem_file_map(&path, &file));
+  p_test_error_check(nexus_hash_sha256(file.data, file.size, digest));
+  p_test_error_check(nexus_filesystem_file_unmap(&file));
 
   proteus_plugin_loader_trusted_hash_add(loader, digest, identifier, NEXUS_VERSION_PACK(0, 1, 0, 0));
 }
@@ -60,7 +52,7 @@ static void p_trust_signer_add(PPluginLoader *loader, const char *seed_text, con
   byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
 
   nexus_memory_bytes_copy(seed_text, seed, NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE);
-  p_trust_error_check(nexus_signature_ed25519_public_key_get(seed, public_key));
+  p_test_error_check(nexus_signature_ed25519_public_key_get(seed, public_key));
   proteus_plugin_loader_trusted_signer_add(loader, public_key, identifier);
 }
 
@@ -178,8 +170,8 @@ int main(void) {
   EchoRuntime    *echo;
   ProteusRuntime *runtime;
 
-  p_trust_error_check(echo_runtime_create(NULL, &echo));
-  p_trust_error_check(echo_runtime_start(echo));
+  p_test_error_check(echo_runtime_create(NULL, &echo));
+  p_test_error_check(echo_runtime_start(echo));
   runtime = proteus_runtime_create(echo, NULL);
 
   p_trust_zeroed_refuses(runtime);
@@ -190,7 +182,7 @@ int main(void) {
   p_trust_signer_namespace(runtime);
 
   proteus_runtime_destroy(runtime);
-  p_trust_error_check(echo_runtime_close(echo));
+  p_test_error_check(echo_runtime_close(echo));
   echo_runtime_destroy(echo);
 
   return 0;

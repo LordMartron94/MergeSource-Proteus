@@ -1,4 +1,6 @@
-/* The header the counter host publishes. */
+/*
+The header the counter host publishes.
+*/
 #pragma once
 
 #include <proteus_plugin_api.h>

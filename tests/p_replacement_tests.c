@@ -5,6 +5,7 @@
 #include <proteus_plugin_api.h>
 
 #include "./p_replacement_interfaces.h"
+#include "./p_test_support.h"
 
 #define P_REPLACEMENT_CHECK(condition)                                                                                                               \
   do {                                                                                                                                               \
@@ -34,12 +35,6 @@ void p_replacement_tests_unmapped_mark(void) {
   p_replacement_unmapped++;
 }
 
-static void p_replacement_error_check(NexusError *error) {
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    NEXUS_PROGRAM_PANIC_ERROR(error);
-  }
-}
-
 static void p_replacement_note(void *context, const char *event) {
   PReplacementHost *host = (PReplacementHost *)context;
   uint_large        size = nexus_strings_string_length_get(event);
@@ -49,7 +44,9 @@ static void p_replacement_note(void *context, const char *event) {
   host->length += size;
 }
 
-/* A host running the fixture, with its counter bound and the journal cleared. */
+/*
+A host running the fixture, with its counter bound and the journal cleared.
+*/
 static void p_replacement_host_start_with(ProteusRuntime *runtime, PReplacementHost *host, const char *plugin_path,
                                           PPluginLoaderConfiguration configuration) {
   PTestJournal journal = {NULL, p_replacement_note};
@@ -63,8 +60,8 @@ static void p_replacement_host_start_with(ProteusRuntime *runtime, PReplacementH
   PROTEUS_PROVIDE(host->loader, PTestJournal, &journal);
   PROTEUS_REQUIRE(host->loader, PTestCounter, NULL, PROTEUS_REQUIRED);
 
-  p_replacement_error_check(proteus_plugin_loader_plugin_load(host->loader, &path, &host->plugin));
-  p_replacement_error_check(PROTEUS_BIND(host->loader, host->plugin, PTestCounter, &host->counter));
+  p_test_error_check(proteus_plugin_loader_plugin_load(host->loader, &path, &host->plugin));
+  p_test_error_check(PROTEUS_BIND(host->loader, host->plugin, PTestCounter, &host->counter));
 
   nexus_memory_bytes_clear(host->journal, NEXUS_SIZEOF(host->journal));
   host->length = 0U;
@@ -78,7 +75,7 @@ static void p_replacement_host_start(ProteusRuntime *runtime, PReplacementHost *
 }
 
 static void p_replacement_host_stop(PReplacementHost *host) {
-  p_replacement_error_check(proteus_plugin_loader_plugin_destroy(host->loader, host->plugin));
+  p_test_error_check(proteus_plugin_loader_plugin_destroy(host->loader, host->plugin));
   proteus_plugin_loader_destroy(host->loader);
 }
 
@@ -88,7 +85,9 @@ static NexusError *p_replacement_replace(PReplacementHost *host, const char *plu
   return proteus_plugin_loader_plugin_replace(host->loader, host->plugin, &path);
 }
 
-/* The successor was refused with the code, and the old plugin carries on. */
+/*
+The successor was refused with the code, and the old plugin carries on.
+*/
 static void p_replacement_refusal_check(PReplacementHost *host, const char *plugin_path, NexusErrorCode code, const char *journal) {
   int32       build = host->counter.build(host->counter.context);
   int32       count = host->counter.add(host->counter.context, 0);
@@ -111,7 +110,7 @@ static void p_replacement_without_state(ProteusRuntime *runtime) {
   p_replacement_host_start(runtime, &host, P_REPLACEMENT_STATELESS_1_PATH);
   P_REPLACEMENT_CHECK(host.counter.add(host.counter.context, 5) == 5);
   PROTEUS_REQUIRE(host.loader, PTestExtra, NULL, PROTEUS_OPTIONAL);
-  p_replacement_error_check(PROTEUS_BIND(host.loader, host.plugin, PTestExtra, &extra));
+  p_test_error_check(PROTEUS_BIND(host.loader, host.plugin, PTestExtra, &extra));
   P_REPLACEMENT_CHECK(extra.answer(extra.context) == 42);
 
   /* With nothing to suspend, a successor that cannot start changes nothing. */
@@ -120,7 +119,7 @@ static void p_replacement_without_state(ProteusRuntime *runtime) {
   nexus_memory_bytes_clear(host.journal, NEXUS_SIZEOF(host.journal));
   host.length = 0U;
 
-  p_replacement_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATELESS_2_PATH));
+  p_test_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATELESS_2_PATH));
   /* The successor lacks the optional interface, so no old pointer is left. */
   P_REPLACEMENT_CHECK(extra.context == NULL && extra.answer == NULL);
 
@@ -140,14 +139,14 @@ static void p_replacement_with_state(ProteusRuntime *runtime) {
   p_replacement_host_start(runtime, &host, P_REPLACEMENT_STATEFUL_1_PATH);
   P_REPLACEMENT_CHECK(host.counter.add(host.counter.context, 5) == 5);
 
-  p_replacement_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATEFUL_2_PATH));
+  p_test_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATEFUL_2_PATH));
 
   P_REPLACEMENT_CHECK(host.counter.build(host.counter.context) == 2);
   P_REPLACEMENT_CHECK(host.counter.add(host.counter.context, 1) == 6);
   P_REPLACEMENT_CHECK(nexus_strings_string_equals(host.journal, "suspend1 load2 unload1 "));
 
   /* The same path again, as after a rebuild in place. */
-  p_replacement_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATEFUL_2_PATH));
+  p_test_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATEFUL_2_PATH));
   P_REPLACEMENT_CHECK(host.counter.add(host.counter.context, 1) == 7);
 
   p_replacement_host_stop(&host);
@@ -206,13 +205,15 @@ static void p_replacement_downgrade(ProteusRuntime *runtime) {
   nexus_memory_object_clear(configuration);
   configuration.security_policy.allow_downgrade = TRUE;
   p_replacement_host_start_with(runtime, &host, P_REPLACEMENT_STATEFUL_2_PATH, configuration);
-  p_replacement_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATEFUL_1_PATH));
+  p_test_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATEFUL_1_PATH));
   P_REPLACEMENT_CHECK(host.counter.build(host.counter.context) == 1);
   p_replacement_host_stop(&host);
 }
 
-/* The successor's schemas are compared like a first load's, before the old
-   plugin is touched. */
+/*
+The successor's schemas are compared like a first load's, before the old
+plugin is touched.
+*/
 static void p_replacement_schema_mismatch(ProteusRuntime *runtime) {
   PReplacementHost host;
   uint32           constructed;
@@ -226,7 +227,31 @@ static void p_replacement_schema_mismatch(ProteusRuntime *runtime) {
   p_replacement_host_stop(&host);
 }
 
-/* A plugin that cannot suspend properly keeps running. */
+/*
+A table bound with a later minor version holds a successor to that version's
+schema, although the host requires only the earlier one.
+*/
+static void p_replacement_bound_schema_mismatch(ProteusRuntime *runtime) {
+  PReplacementHost host;
+  PTestCounterWide wide;
+
+  p_replacement_host_start(runtime, &host, P_REPLACEMENT_WIDE_1_PATH);
+  p_test_error_check(PROTEUS_BIND(host.loader, host.plugin, PTestCounterWide, &wide));
+  P_REPLACEMENT_CHECK(wide.add(wide.context, 5) == 5);
+
+  p_replacement_refusal_check(&host, P_REPLACEMENT_WIDE_OTHER_PATH, GLOBAL_PROTEUS_LIBRARY_SCHEMA_MISMATCH, "");
+  P_REPLACEMENT_CHECK(wide.scale(wide.context, 2) == 10);
+
+  p_test_error_check(p_replacement_replace(&host, P_REPLACEMENT_WIDE_2_PATH));
+  P_REPLACEMENT_CHECK(wide.build(wide.context) == 2);
+  P_REPLACEMENT_CHECK(wide.scale(wide.context, 3) == 15);
+
+  p_replacement_host_stop(&host);
+}
+
+/*
+A plugin that cannot suspend properly keeps running.
+*/
 static void p_replacement_failed_suspend(ProteusRuntime *runtime) {
   PReplacementHost host;
 
@@ -240,8 +265,10 @@ static void p_replacement_failed_suspend(ProteusRuntime *runtime) {
   p_replacement_host_stop(&host);
 }
 
-/* The successor is in place by then. The old image stays, because its plugin may
-   still be using it. */
+/*
+The successor is in place by then. The old image stays, because its plugin may
+still be using it.
+*/
 static void p_replacement_failed_unload(ProteusRuntime *runtime) {
   PReplacementHost host;
   uint32           unmapped;
@@ -249,7 +276,7 @@ static void p_replacement_failed_unload(ProteusRuntime *runtime) {
   p_replacement_host_start(runtime, &host, P_REPLACEMENT_FAIL_UNLOAD_PATH);
   unmapped = p_replacement_unmapped;
 
-  p_replacement_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATELESS_2_PATH));
+  p_test_error_check(p_replacement_replace(&host, P_REPLACEMENT_STATELESS_2_PATH));
   P_REPLACEMENT_CHECK(host.counter.build(host.counter.context) == 2);
   P_REPLACEMENT_CHECK(p_replacement_unmapped == unmapped);
 
@@ -262,10 +289,10 @@ int main(void) {
   EchoSink       *sink;
   ProteusRuntime *runtime;
 
-  p_replacement_error_check(echo_runtime_create(NULL, &echo));
-  p_replacement_error_check(echo_sink_simple_terminal_create(NULL, NULL, NTP_MILLI_SECOND, &sink));
-  p_replacement_error_check(echo_runtime_sink_register(echo, sink));
-  p_replacement_error_check(echo_runtime_start(echo));
+  p_test_error_check(echo_runtime_create(NULL, &echo));
+  p_test_error_check(echo_sink_simple_terminal_create(NULL, NULL, NTP_MILLI_SECOND, &sink));
+  p_test_error_check(echo_runtime_sink_register(echo, sink));
+  p_test_error_check(echo_runtime_start(echo));
   runtime = proteus_runtime_create(echo, NULL);
 
   p_replacement_without_state(runtime);
@@ -275,11 +302,12 @@ int main(void) {
   p_replacement_other_plugin(runtime);
   p_replacement_downgrade(runtime);
   p_replacement_schema_mismatch(runtime);
+  p_replacement_bound_schema_mismatch(runtime);
   p_replacement_failed_suspend(runtime);
   p_replacement_failed_unload(runtime);
 
   proteus_runtime_destroy(runtime);
-  p_replacement_error_check(echo_runtime_close(echo));
+  p_test_error_check(echo_runtime_close(echo));
   echo_runtime_destroy(echo);
 
   return 0;

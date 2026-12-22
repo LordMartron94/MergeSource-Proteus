@@ -20,7 +20,9 @@ boolean p_plugin_contract_string_validate(const char *string, uint_large capacit
   return FALSE;
 }
 
-/* Summary: copy and validate the record proteus_interface_<name> of the image. */
+/*
+Summary: copy and validate the record proteus_interface_<name> of the image.
+*/
 static NexusError *p_plugin_declaration_read(PDynamicLibrary *library, const char *name, ProteusInterfaceDeclaration *out_declaration,
                                              PPluginSchema *out_schema) {
   char symbol[NEXUS_SIZEOF(PROTEUS_INTERFACE_SYMBOL_PREFIX) + PROTEUS_INTERFACE_NAME_LENGTH_MAX];

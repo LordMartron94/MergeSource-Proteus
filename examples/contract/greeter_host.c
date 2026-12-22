@@ -20,7 +20,9 @@ static void greeter_host_log_write(void *context, const char *text) {
   (void)written;
 }
 
-/* TRUE on success; otherwise prints the error with its causes. */
+/*
+TRUE on success; otherwise prints the error with its causes.
+*/
 static boolean greeter_host_check(NexusError *error) {
   NexusError *written;
   char        buffer[2048];

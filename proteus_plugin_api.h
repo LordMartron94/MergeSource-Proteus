@@ -13,8 +13,9 @@ See: DESIGN.md, docs/plugin-guide.md,
 */
 
 /*
-Summary: the binary contract between a plugin and the loader. A plugin loads
-  only into a host built with the same PROTEUS_ABI_VERSION.
+Summary: the binary contract between a plugin and the loader.
+Description:
+  A plugin loads only into a host built with the same PROTEUS_ABI_VERSION.
 */
 #define PROTEUS_ABI_VERSION      NEXUS_VERSION_PACK(1, 0, 2, 0)
 #define PROTEUS_METADATA_VERSION 1U
@@ -31,21 +32,30 @@ Summary: the symbols Proteus looks up in a plugin image.
 #define PROTEUS_PLUGIN_METADATA_SYMBOL   "proteus_plugin_metadata"
 #define PROTEUS_PLUGIN_DESCRIPTOR_SYMBOL "proteus_plugin_descriptor"
 #define PROTEUS_PLUGIN_INTERFACES_SYMBOL "proteus_plugin_interfaces"
-/* Followed by the interface's C name. */
+/*
+Followed by the interface's C name.
+*/
 #define PROTEUS_INTERFACE_SYMBOL_PREFIX "proteus_interface_"
 
 /*
-Summary: longest interface identifier, e.g. "app.log", and C name, e.g. AppLog,
-  and the most functions one interface has.
+Summary: the limits of one interface's identifier, C name and functions.
+Description:
+  An identifier is e.g. "app.log" and a C name e.g. AppLog.
 */
 #define PROTEUS_INTERFACE_IDENTIFIER_LENGTH_MAX 127U
 #define PROTEUS_INTERFACE_NAME_LENGTH_MAX       63U
 #define PROTEUS_INTERFACE_FUNCTIONS_MAXIMUM     256U
-/* Summary: room for a type spelling or name in a schema, terminator included. */
+/*
+Summary: room for a type spelling or name in a schema, terminator included.
+*/
 #define PROTEUS_SCHEMA_TEXT_CAPACITY 64U
-/* Summary: most schema entries of one interface, the ending one not counted. */
+/*
+Summary: most schema entries of one interface, the ending one not counted.
+*/
 #define PROTEUS_INTERFACE_SCHEMA_ENTRIES_MAXIMUM 4096U
-/* Summary: most required and provided interfaces of one plugin, together. */
+/*
+Summary: most required and provided interfaces of one plugin, together.
+*/
 #define PROTEUS_PLUGIN_INTERFACES_MAXIMUM 64U
 
 /* ---------------------------------------------------------------------------- */
@@ -53,8 +63,9 @@ Summary: longest interface identifier, e.g. "app.log", and C name, e.g. AppLog,
 /* ---------------------------------------------------------------------------- */
 
 /*
-Summary: PROTEUS_VERSION packs a plugin or interface version; a constant
-  expression, and the only way versions are written.
+Summary: PROTEUS_VERSION packs a plugin or interface version.
+Description:
+  A constant expression, and the only way versions are written.
 */
 #define PROTEUS_VERSION(major, minor, patch) NEXUS_VERSION_PACK(0, major, minor, patch)
 
@@ -74,17 +85,17 @@ typedef enum ProteusVersionForm {
 } ProteusVersionForm;
 
 /*
-Summary: ProteusVersionConstraint, which versions are acceptable. Plain data
-  without pointers.
+Summary: ProteusVersionConstraint, which versions are acceptable.
+Description:
+  Plain data without pointers.
 Fields:
   form            a ProteusVersionForm; zero is not a form
   excluded_count  used entries of excluded, at most PROTEUS_VERSION_EXCLUSIONS_MAXIMUM
   minimum         the version the form compares with
   maximum         PVF_RANGE only
   excluded        versions refused even when the form accepts them
-The macros below are braced constants without exclusions. With exclusions, write
-all the fields:
-  {PVF_MINIMUM, 1, PROTEUS_VERSION(1, 0, 0), 0, {PROTEUS_VERSION(1, 2, 0)}}
+The macros below are braced constants. The ones ending in _EXCLUDING count the
+versions they are given.
 */
 typedef struct ProteusVersionConstraint {
   uint32 form;
@@ -103,13 +114,49 @@ Summary: braced constants for the four forms, without exclusions.
 #define PROTEUS_VERSION_MINIMUM(version)    {PVF_MINIMUM, 0U, (version), 0U, {0U}}
 #define PROTEUS_VERSION_RANGE(low, high)    {PVF_RANGE, 0U, (low), (high), {0U}}
 
+/*
+Summary: braced constants of three forms with 1 to 8 excluded versions.
+Description:
+  Exact has no such form: excluding from one version leaves nothing or changes
+  nothing.
+
+    ProteusVersionConstraint constraint =
+        PROTEUS_VERSION_MINIMUM_EXCLUDING(PROTEUS_VERSION(1, 0, 0), PROTEUS_VERSION(1, 2, 0));
+*/
+#define PROTEUS_VERSION_COMPATIBLE_EXCLUDING(version, ...)                                                                                           \
+  {                                                                                                                                                  \
+    PVF_COMPATIBLE, PROTEUS_EXCLUDED_COUNT_(__VA_ARGS__), (version), 0U, {                                                                           \
+      __VA_ARGS__                                                                                                                                    \
+    }                                                                                                                                                \
+  }
+#define PROTEUS_VERSION_MINIMUM_EXCLUDING(version, ...)                                                                                              \
+  {                                                                                                                                                  \
+    PVF_MINIMUM, PROTEUS_EXCLUDED_COUNT_(__VA_ARGS__), (version), 0U, {                                                                              \
+      __VA_ARGS__                                                                                                                                    \
+    }                                                                                                                                                \
+  }
+#define PROTEUS_VERSION_RANGE_EXCLUDING(low, high, ...)                                                                                              \
+  {                                                                                                                                                  \
+    PVF_RANGE, PROTEUS_EXCLUDED_COUNT_(__VA_ARGS__), (low), (high), {                                                                                \
+      __VA_ARGS__                                                                                                                                    \
+    }                                                                                                                                                \
+  }
+
+/*
+Internal to the three above: how many versions, up to the most there may be.
+*/
+#define PROTEUS_EXCLUDED_COUNT_(...)                                                                                                                 \
+  PROTEUS_SELECT_(__VA_ARGS__, TOO_MANY_, TOO_MANY_, TOO_MANY_, TOO_MANY_, TOO_MANY_, TOO_MANY_, TOO_MANY_, TOO_MANY_, TOO_MANY_, 8U, 7U, 6U, 5U,    \
+                  4U, 3U, 2U, 1U, 0U)
+
 /* ---------------------------------------------------------------------------- */
 /* STATIC METADATA                                                              */
 /* ---------------------------------------------------------------------------- */
 
 /*
-Summary: ProteusPluginMetadata, a plugin's identity, read from the image before
-  it is loaded.
+Summary: ProteusPluginMetadata, a plugin's identity.
+Description:
+  It is read from the image before the image is loaded.
 Description: written by PROTEUS_PLUGIN_DEFINE and covered by the signature.
 */
 typedef struct ProteusPluginMetadata {
@@ -144,8 +191,7 @@ typedef struct ProteusState {
 } ProteusState;
 
 /*
-Summary: ProteusPluginLoadFn and its three siblings, a plugin's lifecycle
-  callbacks.
+Summary: ProteusPluginLoadFn and its siblings, a plugin's lifecycle callbacks.
 Description:
   Every callback returns NEXUS_PROGRAM_ERROR_SUCCESS() or a Nexus error; NULL
   counts as a failure. load gets a NULL state on a first load, and when the
@@ -172,8 +218,11 @@ typedef struct ProteusPluginLifecycle {
   ProteusPluginResumeFn  *resume;
 } ProteusPluginLifecycle;
 
-/* Summary: what Proteus reads once the image is loaded; written by
-   PROTEUS_PLUGIN_DEFINE. */
+/*
+Summary: what Proteus reads once the image is loaded.
+Description:
+  Written by PROTEUS_PLUGIN_DEFINE.
+*/
 typedef struct ProteusPluginDescriptor {
   const ProteusPluginLifecycle *lifecycle;
 
@@ -181,6 +230,30 @@ typedef struct ProteusPluginDescriptor {
   void *const *tables;
   uint_large   table_count;
 } ProteusPluginDescriptor;
+
+/* ---------------------------------------------------------------------------- */
+/* PLUGIN FAILURE                                                               */
+/* ---------------------------------------------------------------------------- */
+
+#define PROTEUS_ERROR_LIBRARY_IDENTIFIER NEXUS_PROGRAM_ERROR_LIBRARY_IDENTIFIER_CREATE('P', 'R', 'T', 'S')
+
+#define PROTEUS_PLUGIN_ERROR_LIST(X, library, facility) X(PROTEUS_PLUGIN_REPORTED_FAILURE, 0U, 1U, library, facility)
+
+NEXUS_ERROR_FACILITY_DEFINE(ProteusPluginError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, NEXUS_PROGRAM_ERROR_FACILITY_IDENTIFIER_CREATE('P', 'L', 'G', 'N'),
+                            PROTEUS_PLUGIN_ERROR_LIST)
+
+/*
+Summary: PROTEUS_PLUGIN_FAILURE, a callback's failure with a message.
+Description:
+  The host logs the message and reports a code of its own, so a plugin needs no
+  error codes. NULL also counts as a failure and says nothing. It links the
+  plugin against Nexus, as NEXUS_PROGRAM_ERROR_SUCCESS does.
+
+    return PROTEUS_PLUGIN_FAILURE("unknown state version");
+
+Ownership: message is read during the call. The error is Nexus's.
+*/
+#define PROTEUS_PLUGIN_FAILURE(message) NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_PLUGIN_REPORTED_FAILURE, "%s", (message))
 
 /* ---------------------------------------------------------------------------- */
 /* SYMBOL EXPORT                                                                */
@@ -244,8 +317,10 @@ Description:
   scalar to be listed, because Proteus has only the spelling: typedefs of scalars,
   of arrays and of function pointers, and enums, are listed as opaque.
 
-  The schema is compiled in unless PROTEUS_SCHEMAS is defined as 0 before this
-  header is included. Spellings are compared without their whitespace.
+  Function schemas are compiled in unless PROTEUS_SCHEMAS is defined as 0 before
+  this header is included. That leaves out the signatures only: the type list
+  stays, so struct layouts are still compared. Spellings are compared without
+  their whitespace.
 */
 
 /*
@@ -256,8 +331,9 @@ Summary: PROTEUS_SCHEMAS as 0 leaves function schemas out of the build.
 #endif
 
 /*
-Summary: ProteusInterfaceDeclaration, the head of an interface record. Flat data
-  that is read from a plugin image without loading it.
+Summary: ProteusInterfaceDeclaration, the head of an interface record.
+Description:
+  Flat data that is read from a plugin image without loading it.
 */
 typedef struct ProteusInterfaceDeclaration {
   uint32 record_size; /* bytes of the whole record, the schema entries included */
@@ -303,11 +379,17 @@ Summary: the empty type list and the empty interface list.
 #define PROTEUS_NO_TYPES(STRUCT, OPAQUE)
 #define PROTEUS_NO_INTERFACES(X)
 
-/* Internal helpers of the two macros above; not for direct use. */
-/* Types and parameter names cannot be parenthesized in a declaration.
-   NOLINTBEGIN(bugprone-macro-parentheses) */
+/*
+Internal helpers of the two macros above; not for direct use.
+*/
+/*
+Types and parameter names cannot be parenthesized in a declaration.
+NOLINTBEGIN(bugprone-macro-parentheses)
+*/
 #define PROTEUS_SELECT_(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, selected, ...) selected
-/* The number of type, name pairs behind a function name; a lone one does not compile. */
+/*
+The number of type, name pairs behind a function name; a lone one does not compile.
+*/
 #define PROTEUS_ARITY_(...)                                                                                                                          \
   PROTEUS_SELECT_(__VA_ARGS__, 8_, UNPAIRED_, 7_, UNPAIRED_, 6_, UNPAIRED_, 5_, UNPAIRED_, 4_, UNPAIRED_, 3_, UNPAIRED_, 2_, UNPAIRED_, 1_,          \
                   UNPAIRED_, 0_, UNPAIRED_)
@@ -328,11 +410,15 @@ Summary: the empty type list and the empty interface list.
   r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4, t5 n5, t6 n6, t7 n7, t8 n8);
 #define PROTEUS_COUNT_(...) +1U
 
-/* A constant that does not compile when the text does not fit its entry. */
+/*
+A constant that does not compile when the text does not fit its entry.
+*/
 #define PROTEUS_TEXT_CHECK_(text) (0U * (uint32)NEXUS_SIZEOF(char[(NEXUS_SIZEOF(text) <= PROTEUS_SCHEMA_TEXT_CAPACITY) ? 1 : -1]))
 #define PROTEUS_TYPE_SIZE_(type)  ((uint32)NEXUS_SIZEOF(type))
 
-/* sizeof(void) is not C, so a void return has its own size, zero. */
+/*
+sizeof(void) is not C, so a void return has its own size, zero.
+*/
 #ifdef __cplusplus
 template<class T> struct ProteusReturnSize_ {
   static const uint32 value = (uint32)sizeof(T);
@@ -348,7 +434,9 @@ template<> struct ProteusReturnSize_<void> {
          : (uint32)NEXUS_SIZEOF(*__builtin_choose_expr(__builtin_types_compatible_p(type, void), (char *)0, (type *)0)))
 #endif
 
-/* The entries of one function: itself and one per parameter. */
+/*
+The entries of one function: itself and one per parameter.
+*/
 #define PROTEUS_ENTRIES_(return_type, ...) PROTEUS_JOIN_(PROTEUS_ENTRIES_, PROTEUS_ARITY_(__VA_ARGS__))
 #define PROTEUS_ENTRIES_0_                 +1U
 #define PROTEUS_ENTRIES_1_                 +2U
@@ -390,7 +478,9 @@ template<> struct ProteusReturnSize_<void> {
 #define PROTEUS_OPAQUE_ENTRIES_(Type)         +1U
 #define PROTEUS_STRUCT_(Type, FIELDS)                                                                                                                \
   {PSK_STRUCT, 0U FIELDS(PROTEUS_COUNT_), PROTEUS_TYPE_SIZE_(Type) + PROTEUS_TEXT_CHECK_(#Type), 0U, #Type, ""}, FIELDS(PROTEUS_FIELD_)
-/* The spelled type of a field must be as large as the field. */
+/*
+The spelled type of a field must be as large as the field.
+*/
 #define PROTEUS_FIELD_(Type, field_type, field)                                                                                                      \
   {PSK_FIELD,                                                                                                                                        \
    0U,                                                                                                                                               \
@@ -409,29 +499,29 @@ Proteus finds it by name in the image.
 #define PROTEUS_DECLARATION_(Name, identifier_, major, minor, FUNCTIONS)                                                                             \
   {(uint32)NEXUS_SIZEOF(proteus_interface_##Name), 0U FUNCTIONS(PROTEUS_COUNT_), PROTEUS_VERSION(major, minor, 0), identifier_}
 
+/*
+The function part of a schema, which PROTEUS_SCHEMAS as 0 leaves out.
+*/
 #if PROTEUS_SCHEMAS
-#  define PROTEUS_RECORD_(Name, identifier_, major, minor, FUNCTIONS, TYPES)                                                                         \
-    typedef char Name##SchemaSizeCheck[((0U FUNCTIONS(PROTEUS_ENTRIES_) TYPES(PROTEUS_STRUCT_ENTRIES_, PROTEUS_OPAQUE_ENTRIES_)) <=                  \
-                                        PROTEUS_INTERFACE_SCHEMA_ENTRIES_MAXIMUM)                                                                    \
-                                           ? 1                                                                                                       \
-                                           : -1];                                                                                                    \
-    typedef struct Name##InterfaceRecord {                                                                                                           \
-      ProteusInterfaceDeclaration declaration;                                                                                                       \
-      ProteusSchemaEntry          schema[1U FUNCTIONS(PROTEUS_ENTRIES_) TYPES(PROTEUS_STRUCT_ENTRIES_, PROTEUS_OPAQUE_ENTRIES_)];                    \
-    } Name##InterfaceRecord;                                                                                                                         \
-    PROTEUS_RECORD_LINKAGE_                                                                                                                          \
-    const Name##InterfaceRecord proteus_interface_##Name = /* NOLINT(misc-use-internal-linkage) */                                                   \
-        {PROTEUS_DECLARATION_(Name, identifier_, major, minor, FUNCTIONS),                                                                           \
-         {FUNCTIONS(PROTEUS_FUNCTION_) TYPES(PROTEUS_STRUCT_, PROTEUS_OPAQUE_){PSK_END, 0U, 0U, 0U, "", ""}}};
+#  define PROTEUS_FUNCTION_ENTRY_COUNT_(FUNCTIONS) FUNCTIONS(PROTEUS_ENTRIES_)
+#  define PROTEUS_FUNCTION_ENTRIES_(FUNCTIONS)     FUNCTIONS(PROTEUS_FUNCTION_)
 #else
-#  define PROTEUS_RECORD_(Name, identifier_, major, minor, FUNCTIONS, TYPES)                                                                         \
-    typedef struct Name##InterfaceRecord {                                                                                                           \
-      ProteusInterfaceDeclaration declaration;                                                                                                       \
-    } Name##InterfaceRecord;                                                                                                                         \
-    PROTEUS_RECORD_LINKAGE_                                                                                                                          \
-    const Name##InterfaceRecord proteus_interface_##Name = /* NOLINT(misc-use-internal-linkage) */                                                   \
-        {PROTEUS_DECLARATION_(Name, identifier_, major, minor, FUNCTIONS)};
+#  define PROTEUS_FUNCTION_ENTRY_COUNT_(FUNCTIONS)
+#  define PROTEUS_FUNCTION_ENTRIES_(FUNCTIONS)
 #endif
+
+#define PROTEUS_SCHEMA_COUNT_(FUNCTIONS, TYPES) (0U PROTEUS_FUNCTION_ENTRY_COUNT_(FUNCTIONS) TYPES(PROTEUS_STRUCT_ENTRIES_, PROTEUS_OPAQUE_ENTRIES_))
+
+#define PROTEUS_RECORD_(Name, identifier_, major, minor, FUNCTIONS, TYPES)                                                                           \
+  typedef char Name##SchemaSizeCheck[(PROTEUS_SCHEMA_COUNT_(FUNCTIONS, TYPES) <= PROTEUS_INTERFACE_SCHEMA_ENTRIES_MAXIMUM) ? 1 : -1];                \
+  typedef struct Name##InterfaceRecord {                                                                                                             \
+    ProteusInterfaceDeclaration declaration;                                                                                                         \
+    ProteusSchemaEntry          schema[1U + PROTEUS_SCHEMA_COUNT_(FUNCTIONS, TYPES)];                                                                \
+  } Name##InterfaceRecord;                                                                                                                           \
+  PROTEUS_RECORD_LINKAGE_                                                                                                                            \
+  const Name##InterfaceRecord proteus_interface_##Name = /* NOLINT(misc-use-internal-linkage) */                                                     \
+      {PROTEUS_DECLARATION_(Name, identifier_, major, minor, FUNCTIONS),                                                                             \
+       {PROTEUS_FUNCTION_ENTRIES_(FUNCTIONS) TYPES(PROTEUS_STRUCT_, PROTEUS_OPAQUE_){PSK_END, 0U, 0U, 0U, "", ""}}};
 
 #define PROTEUS_INTERFACE_DEFINE(Name, identifier_, major, minor, FUNCTIONS, TYPES)                                                                  \
   typedef struct Name {                                                                                                                              \
@@ -456,9 +546,9 @@ Summary: whether a required interface may be absent.
 #define PROTEUS_OPTIONAL 0U
 
 /*
-Summary: PROTEUS_IMPORT_DEFINE and PROTEUS_EXPORT_DEFINE define the variables of
-  a plugin's required and provided interfaces.
+Summary: PROTEUS_IMPORT_DEFINE and PROTEUS_EXPORT_DEFINE, a plugin's tables.
 Description:
+  They define the variables of a plugin's required and provided interfaces.
   A plugin lists its interfaces:
 
     #define REQUIRES(R) R(AppLog, PROTEUS_REQUIRED, PROTEUS_VERSION_COMPATIBLE(PROTEUS_VERSION(1, 0, 0)))
@@ -475,7 +565,9 @@ Description:
 
     PROTEUS_EXPORT_DEFINE(Greeter) = {NULL, greet};
 */
-/* Not static: other translation units of the plugin may use them. */
+/*
+Not static: other translation units of the plugin may use them.
+*/
 #define PROTEUS_IMPORT_DEFINE(Name) PROTEUS_PLUGIN_HIDDEN Name Name##_import /* NOLINT(misc-use-internal-linkage,bugprone-macro-parentheses) */
 #define PROTEUS_EXPORT_DEFINE(Name) PROTEUS_PLUGIN_HIDDEN Name Name##_export /* NOLINT(misc-use-internal-linkage,bugprone-macro-parentheses) */
 
@@ -486,8 +578,9 @@ Summary: the direction of one interface of a plugin.
 #define PROTEUS_INTERFACE_PROVIDES 2U
 
 /*
-Summary: ProteusPluginInterfaceUse, one required or provided interface of a
-  plugin. A zeroed record ends the list.
+Summary: ProteusPluginInterfaceUse, one interface a plugin requires or provides.
+Description:
+  A zeroed record ends the list.
 */
 typedef struct ProteusPluginInterfaceUse {
   uint32 direction; /* PROTEUS_INTERFACE_REQUIRES or PROTEUS_INTERFACE_PROVIDES */
@@ -498,8 +591,12 @@ typedef struct ProteusPluginInterfaceUse {
   char name[PROTEUS_INTERFACE_NAME_LENGTH_MAX + 1U]; /* names the interface record */
 } ProteusPluginInterfaceUse;
 
-/* Internal helpers of PROTEUS_PLUGIN_DEFINE; not for direct use. */
-/* NOLINTBEGIN(bugprone-macro-parentheses): these expand to list elements. */
+/*
+Internal helpers of PROTEUS_PLUGIN_DEFINE; not for direct use.
+*/
+/*
+NOLINTBEGIN(bugprone-macro-parentheses): these expand to list elements.
+*/
 #define PROTEUS_REQUIRES_RECORD_(Name, presence, ...) {PROTEUS_INTERFACE_REQUIRES, (presence), __VA_ARGS__, #Name},
 #define PROTEUS_PROVIDES_RECORD_(Name)                {PROTEUS_INTERFACE_PROVIDES, 0U, {0U, 0U, 0U, 0U, {0U}}, #Name},
 #define PROTEUS_REQUIRES_TABLE_(Name, presence, ...)  &Name##_import,
@@ -540,7 +637,9 @@ Summary: an empty signature record; used by PROTEUS_PLUGIN_DEFINE.
   PROTEUS_PLUGIN_EXPORT const ProteusPluginSignature proteus_plugin_signature = /* NOLINT(misc-use-internal-linkage) */ {                            \
       PROTEUS_SIGNATURE_FORMAT_VERSION, (uint32)NEXUS_SIZEOF(ProteusPluginSignature), PROTEUS_SIGNATURE_ALGORITHM_ED25519, {0}, {0}}
 
-/* Internal to PROTEUS_PLUGIN_DEFINE: the identity record and the signature. */
+/*
+Internal to PROTEUS_PLUGIN_DEFINE: the identity record and the signature.
+*/
 #define PROTEUS_PLUGIN_METADATA_DEFINE(name, identifier, version)                                                                                    \
   typedef char ProteusPluginNameLengthCheck[(NEXUS_SIZEOF("" name) <= PROTEUS_PLUGIN_NAME_LENGTH_MAX + 1U) ? 1 : -1];                                \
   typedef char ProteusPluginIdentifierLengthCheck[(NEXUS_SIZEOF("" identifier) <= PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U) ? 1 : -1];              \
