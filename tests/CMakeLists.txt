@@ -122,3 +122,37 @@ add_dependencies(proteus_trust_tests proteus_trust_unsigned proteus_trust_signed
 add_test(NAME proteus_trust COMMAND proteus_trust_tests)
 
 endif()
+
+# --- DEPENDENCIES ---
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+add_library(proteus_dependency_needed SHARED fixtures/p_needed.c)
+target_link_libraries(proteus_dependency_needed PRIVATE MergeSource::Options Nexus::Nexus)
+
+add_library(proteus_dependency_needs SHARED fixtures/p_needs.c)
+target_link_libraries(proteus_dependency_needs PRIVATE MergeSource::Options Proteus::PluginAPI proteus_dependency_needed)
+set_target_properties(proteus_dependency_needs PROPERTIES C_VISIBILITY_PRESET hidden)
+
+# Also names an auxiliary filter library, which the native loader would load.
+add_library(proteus_dependency_auxiliary SHARED fixtures/p_needs.c)
+target_link_libraries(proteus_dependency_auxiliary PRIVATE MergeSource::Options Proteus::PluginAPI proteus_dependency_needed)
+set_target_properties(proteus_dependency_auxiliary PROPERTIES C_VISIBILITY_PRESET hidden)
+target_link_options(proteus_dependency_auxiliary PRIVATE "-Wl,--auxiliary=p_dependency_filtee.so")
+
+add_dependencies(proteus_dependency_needs proteus_sign)
+add_custom_command(TARGET proteus_dependency_needs POST_BUILD
+    COMMAND "$<TARGET_FILE:proteus_sign>" "$<TARGET_FILE:proteus_dependency_needs>" "${PROTEUS_TEST_SEED}"
+    VERBATIM)
+
+add_executable(proteus_dependency_tests p_dependency_tests.c)
+target_link_libraries(proteus_dependency_tests PRIVATE MergeSource::Options Proteus::Proteus)
+set_target_properties(proteus_dependency_tests PROPERTIES ENABLE_EXPORTS ON)
+target_compile_definitions(proteus_dependency_tests PRIVATE
+    PROTEUS_TEST_SEED_TEXT="${PROTEUS_TEST_SEED_TEXT}"
+    P_DEPENDENCY_NEEDS_PATH="$<TARGET_FILE:proteus_dependency_needs>"
+    P_DEPENDENCY_AUXILIARY_PATH="$<TARGET_FILE:proteus_dependency_auxiliary>"
+    P_DEPENDENCY_DISGUISED_PATH="${CMAKE_CURRENT_BINARY_DIR}/disguised.so")
+add_dependencies(proteus_dependency_tests proteus_dependency_needs proteus_dependency_auxiliary)
+add_test(NAME proteus_dependency COMMAND proteus_dependency_tests)
+
+endif()

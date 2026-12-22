@@ -16,6 +16,8 @@ struct PPluginLoader {
 
   NexusDataHashMap *trusted_plugin_signers; /* Identifier + public key -> presence. */
 
+  NexusDataList *allowed_dependencies; /* Owned name strings, stored as pointers. */
+
   uint_large plugin_count;
 
   PPlugin *pending_cleanup;
@@ -376,6 +378,80 @@ void proteus_plugin_loader_trusted_signers_clear(PPluginLoader *loader) {
   }
 }
 
+/* ---------------------------------------------------------------------------- */
+/* DEPENDENCIES                                                                  */
+/* ---------------------------------------------------------------------------- */
+
+static boolean p_plugin_dependency_allowed(const PPluginLoader *loader, const char *library_name) {
+  uint_large i;
+  uint_large count = nexus_data_list_length_get(loader->allowed_dependencies);
+
+  for (i = 0; i < count; i++) {
+    if (nexus_strings_string_equals((const char *)nexus_data_list_pointer_at(loader->allowed_dependencies, i), library_name)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+void proteus_plugin_loader_dependency_allow(PPluginLoader *loader, const char *library_name) {
+  uint_large size;
+  char      *copy;
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(library_name != NULL && library_name[0] != '\0', "library_name must not be NULL or empty");
+
+  if (p_plugin_dependency_allowed(loader, library_name)) {
+    echo_debug(loader->runtime->log_context, "dependency already allowed: %s", library_name);
+
+    return;
+  }
+
+  size = nexus_strings_string_length_get(library_name) + 1U;
+  copy = (char *)nexus_memory_allocate(size);
+
+  nexus_memory_bytes_copy(library_name, copy, size);
+  (void)nexus_data_list_append_pointer(loader->allowed_dependencies, copy);
+
+  echo_info(loader->runtime->log_context, "allowed plugin dependency: %s", library_name);
+}
+
+/* Summary: hold the names in the image against the allowed list, before loading. */
+static NexusError *p_plugin_loader_dependencies_check(PPluginLoader *loader, PPlugin *plugin) {
+  NexusError *error;
+  const char *library_name;
+  uint64      cursor = 0;
+
+  if (nexus_data_list_length_get(loader->allowed_dependencies) == 0) {
+    if (!loader->config.pedantic_mode) {
+      return NEXUS_PROGRAM_ERROR_SUCCESS();
+    }
+
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_DISALLOWED_DEPENDENCY,
+                                       "plugin '%s' is refused: pedantic_mode requires a list of allowed dependencies",
+                                       plugin->metadata.plugin_identifier);
+  }
+
+  for (;;) {
+    error = p_dynamic_library_dependency_next(plugin->library, &cursor, &library_name);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return NEXUS_PROGRAM_ERRORS_FORWARD(error);
+    }
+
+    if (library_name == NULL) {
+      return NEXUS_PROGRAM_ERROR_SUCCESS();
+    }
+
+    if (!p_plugin_dependency_allowed(loader, library_name)) {
+      return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_DISALLOWED_DEPENDENCY,
+                                         "plugin '%s' is refused: it needs library '%s', which is not allowed", plugin->metadata.plugin_identifier,
+                                         library_name);
+    }
+  }
+}
+
 /*
 Summary: decide from the image bytes whether the plugin may run. A trusted
 signer's signature or a trusted hash authorises it, unless the policy demands
@@ -517,6 +593,7 @@ PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoad
   loader->pending_cleanup        = NULL;
   loader->trusted_plugin_hashes  = NULL;
   loader->trusted_plugin_signers = NULL;
+  loader->allowed_dependencies   = nexus_data_list_create(NEXUS_EFFECTIVE_POINTER_SIZE_BYTES, 4U);
 
   nexus_data_hashmap_config_initialize(&hashmap_cfg, NEXUS_SIZEOF(PPluginTrustedHashKey), NEXUS_SIZEOF(NexusDataList *));
 
@@ -548,6 +625,8 @@ PPluginLoader *proteus_plugin_loader_create(ProteusRuntime *runtime, PPluginLoad
 }
 
 void proteus_plugin_loader_destroy(PPluginLoader *loader) {
+  uint_large i;
+
   NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(loader->plugin_count == 0, "all plugins must be destroyed before destroying the loader");
 
@@ -570,6 +649,11 @@ void proteus_plugin_loader_destroy(PPluginLoader *loader) {
     nexus_memory_deallocate(plugin);
   }
 
+  for (i = 0; i < nexus_data_list_length_get(loader->allowed_dependencies); i++) {
+    nexus_memory_deallocate(nexus_data_list_pointer_at(loader->allowed_dependencies, i));
+  }
+
+  nexus_data_list_destroy(loader->allowed_dependencies);
   p_plugin_trusted_hashes_clear_internal(loader);
   nexus_data_hashmap_destroy(loader->trusted_plugin_hashes);
   nexus_data_hashmap_destroy(loader->trusted_plugin_signers);
@@ -867,6 +951,14 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   /* --- AUTHENTICATION --- */
 
   error = p_plugin_loader_plugin_authenticate(loader, plugin, metadata_data, metadata_size);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    goto failure;
+  }
+
+  /* --- DEPENDENCIES --- */
+
+  error = p_plugin_loader_dependencies_check(loader, plugin);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto failure;

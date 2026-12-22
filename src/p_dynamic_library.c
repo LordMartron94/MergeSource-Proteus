@@ -268,3 +268,9 @@ void p_dynamic_library_mapped_data_get(const PDynamicLibrary *library, const voi
   *out_data      = library->mapped_data;
   *out_data_size = library->mapped_data_size;
 }
+
+NexusError *p_dynamic_library_dependency_next(const PDynamicLibrary *library, uint64 *cursor, const char **out_name) {
+  NEXUS_PROGRAM_PRECONDITION(library != NULL && library->platform_data != NULL, "library must be inspectable");
+
+  return p_dynamic_library_platform_dependency_next(library->platform_data, cursor, out_name);
+}

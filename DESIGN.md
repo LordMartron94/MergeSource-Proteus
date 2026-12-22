@@ -82,6 +82,10 @@ consumes a Nexus handle, so retries must not close it again. A resident-image
 probe retains at most one native reference across retries. Alias reuse is
 allowed only after retirement is confirmed; pinned images keep their alias.
 
+A loader's dependency list is checked against the needed and filter names in the
+image, after authentication and before loading. An image whose dynamic table the
+native loader could locate differently is refused.
+
 Dependencies remain the native loader's responsibility and are outside the
 snapshot's authentication boundary. Source-directory `$ORIGIN` semantics do
 not survive snapshot loading. See
