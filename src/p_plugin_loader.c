@@ -25,9 +25,10 @@ typedef struct PPluginRequiredInterface {
 
 /* A host table that was bound to a plugin and is zeroed when it goes. */
 typedef struct PPluginBinding {
-  PPlugin   *plugin;
-  void      *table;
-  uint_large size;
+  PPlugin *plugin;
+  void    *table;
+
+  ProteusInterfaceDeclaration declaration; /* The interface the host's table is. */
 } PPluginBinding;
 
 struct PPluginLoader {
@@ -62,6 +63,7 @@ struct PPlugin {
 
   boolean library_loaded;
   boolean plugin_initialized;
+  boolean plugin_failed; /* Suspended and could not resume: only destroy is left. */
 
   void *user_data;
 
@@ -160,7 +162,7 @@ static void p_plugin_loader_rollback(PPluginLoader *loader, PPlugin *plugin) {
   error = p_plugin_library_release(plugin);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    echo_error(loader->runtime->log_context, "Failed to clean up partially loaded plugin.");
+    echo_error(loader->runtime->log_context, "Failed to clean up a plugin image.");
 
     p_plugin_error_log(loader, error);
 
@@ -1177,6 +1179,32 @@ static void p_plugin_loader_imports_fill(const PPluginLoader *loader, PPlugin *p
   }
 }
 
+/* Summary: zero a host table, then copy what the plugin provides of it and the
+   host's requirement accepts. */
+static void p_plugin_loader_table_fill(const PPluginLoader *loader, const PPlugin *plugin, const ProteusInterfaceDeclaration *declaration,
+                                       void *out_table) {
+  const PPluginRequiredInterface *required = p_plugin_required_find(loader, declaration->identifier);
+  const PPluginContractUse       *use;
+  uint_large                      index;
+  uint32                          count;
+
+  nexus_memory_bytes_clear(out_table, p_plugin_table_size_get(declaration->function_count));
+  index = p_plugin_use_index_get(plugin, PROTEUS_INTERFACE_PROVIDES, declaration->identifier);
+
+  if (index == nexus_data_list_length_get(plugin->uses)) {
+    return;
+  }
+
+  use = (const PPluginContractUse *)nexus_data_list_at_const(plugin->uses, index);
+
+  if (!p_version_constraint_check(&required->constraint, use->declaration.version)) {
+    return;
+  }
+
+  count = use->declaration.function_count < declaration->function_count ? use->declaration.function_count : declaration->function_count;
+  nexus_memory_bytes_copy(plugin->tables[index], out_table, p_plugin_table_size_get(count));
+}
+
 /* Summary: zero and forget the host tables bound to a plugin. */
 static void p_plugin_loader_bindings_clear(PPluginLoader *loader, const PPlugin *plugin) {
   uint_large i = nexus_data_list_length_get(loader->bindings);
@@ -1185,7 +1213,7 @@ static void p_plugin_loader_bindings_clear(PPluginLoader *loader, const PPlugin 
     const PPluginBinding *binding = (const PPluginBinding *)nexus_data_list_at_const(loader->bindings, --i);
 
     if (binding->plugin == plugin) {
-      nexus_memory_bytes_clear(binding->table, binding->size);
+      nexus_memory_bytes_clear(binding->table, p_plugin_table_size_get(binding->declaration.function_count));
       nexus_data_list_remove(loader->bindings, i, NULL);
     }
   }
@@ -1264,20 +1292,19 @@ NexusError *proteus_plugin_loader_plugin_bind(PPluginLoader *loader, PPlugin *pl
   NexusError                     *error;
   uint_large                      index;
   uint_large                      i;
-  uint32                          count;
 
   NEXUS_PROGRAM_PRECONDITION(loader != NULL && plugin != NULL && out_table != NULL, "Invalid binding arguments.");
   NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
-  NEXUS_PROGRAM_PRECONDITION(plugin->plugin_initialized, "plugin must be loaded");
+  NEXUS_PROGRAM_PRECONDITION(plugin->plugin_initialized && !plugin->plugin_failed, "plugin must be loaded and not failed");
   schema = p_plugin_declaration_check(declaration);
 
   required = p_plugin_required_find(loader, declaration->identifier);
   NEXUS_PROGRAM_PRECONDITION(required != NULL, "An interface is required before it is bound.");
 
-  binding.plugin = plugin;
-  binding.table  = out_table;
-  binding.size   = p_plugin_table_size_get(declaration->function_count);
-  nexus_memory_bytes_clear(out_table, binding.size);
+  binding.plugin      = plugin;
+  binding.table       = out_table;
+  binding.declaration = *declaration;
+  nexus_memory_bytes_clear(out_table, p_plugin_table_size_get(declaration->function_count));
 
   index = p_plugin_use_index_get(plugin, PROTEUS_INTERFACE_PROVIDES, declaration->identifier);
 
@@ -1299,10 +1326,7 @@ NexusError *proteus_plugin_loader_plugin_bind(PPluginLoader *loader, PPlugin *pl
     return error;
   }
 
-  if (use != NULL && p_version_constraint_check(&required->constraint, use->declaration.version)) {
-    count = use->declaration.function_count < declaration->function_count ? use->declaration.function_count : declaration->function_count;
-    nexus_memory_bytes_copy(plugin->tables[index], out_table, p_plugin_table_size_get(count));
-  }
+  p_plugin_loader_table_fill(loader, plugin, declaration, out_table);
 
   /* A table has one plugin: binding it again moves it. */
   for (i = 0; i < nexus_data_list_length_get(loader->bindings); i++) {
@@ -1324,7 +1348,33 @@ NexusError *proteus_plugin_loader_plugin_bind(PPluginLoader *loader, PPlugin *pl
 /* PLUGIN LIFECYCLE                                                             */
 /* ---------------------------------------------------------------------------- */
 
-NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin) {
+/* Summary: refuse an image that is not the running plugin's to take over. */
+static NexusError *p_plugin_loader_successor_check(const PPluginLoader *loader, const PPlugin *predecessor, const PPlugin *plugin) {
+  char version_string[64];
+
+  if (!nexus_strings_string_equals(plugin->metadata.plugin_identifier, predecessor->metadata.plugin_identifier)) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_REPLACEMENT_REFUSED, "plugin '%s' cannot replace plugin '%s'",
+                                       plugin->metadata.plugin_identifier, predecessor->metadata.plugin_identifier);
+  }
+
+  if (plugin->metadata.plugin_version < predecessor->metadata.plugin_version && !loader->config.security_policy.allow_downgrade) {
+    nexus_version_format(plugin->metadata.plugin_version, version_string, NEXUS_SIZEOF(version_string));
+
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_REJECTED_VERSION,
+                                       "plugin '%s@%s' is refused: it is older than the version it would replace", plugin->metadata.plugin_identifier,
+                                       version_string);
+  }
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+/*
+Summary: admit an image, check its contracts, load it and fill its imports. The
+plugin's lifecycle has not been entered yet.
+Params:
+  predecessor  the running plugin the image is to replace, or NULL
+*/
+static NexusError *p_plugin_loader_plugin_open(PPluginLoader *loader, const NexusPath *path, const PPlugin *predecessor, PPlugin **out_plugin) {
   NexusError *error;
 
   PDynamicLibrary *library;
@@ -1340,10 +1390,6 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   ProteusPluginDescriptor descriptor;
 
   boolean strict;
-
-  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
-  NEXUS_PROGRAM_PRECONDITION(path != NULL, "path must not be NULL");
-  NEXUS_PROGRAM_PRECONDITION(out_plugin != NULL, "out_plugin must not be NULL");
 
   *out_plugin = NULL;
 
@@ -1370,6 +1416,7 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   plugin->library              = library;
   plugin->library_loaded       = FALSE;
   plugin->plugin_initialized   = FALSE;
+  plugin->plugin_failed        = FALSE;
   plugin->user_data            = NULL;
   plugin->next_pending_cleanup = NULL;
   plugin->uses                 = NULL;
@@ -1449,6 +1496,16 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto failure;
+  }
+
+  /* --- REPLACEMENT --- */
+
+  if (predecessor != NULL) {
+    error = p_plugin_loader_successor_check(loader, predecessor, plugin);
+
+    if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      goto failure;
+    }
   }
 
   /* --- DEPENDENCIES --- */
@@ -1559,23 +1616,7 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   plugin->tables = descriptor.tables;
   p_plugin_loader_imports_fill(loader, plugin);
 
-  /* --- INITIALIZE PLUGIN --- */
-
-  error = plugin->lifecycle.load(NULL, &plugin->user_data);
-
-  if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    error = p_plugin_callback_error_create(loader, plugin, error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "initialization");
-
-    goto failure;
-  }
-
-  plugin->plugin_initialized = TRUE;
-
-  loader->plugin_count++;
-
   *out_plugin = plugin;
-
-  echo_info(loader->runtime->log_context, "successfully loaded plugin '%s' (path='%s')", plugin->metadata.plugin_identifier, path->buffer);
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 
@@ -1588,13 +1629,179 @@ failure:
   return error;
 }
 
-NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin) {
+NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin) {
   NexusError *error;
-  boolean     was_active;
+  PPlugin    *plugin;
 
   NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
-  NEXUS_PROGRAM_PRECONDITION(plugin != NULL, "plugin must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(path != NULL, "path must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(out_plugin != NULL, "out_plugin must not be NULL");
+
+  *out_plugin = NULL;
+
+  error = p_plugin_loader_plugin_open(loader, path, NULL, &plugin);
+
+  if (plugin == NULL) {
+    return error;
+  }
+
+  /* --- INITIALIZE PLUGIN --- */
+
+  error = plugin->lifecycle.load(NULL, &plugin->user_data);
+
+  if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = p_plugin_callback_error_create(loader, plugin, error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "initialization");
+
+    echo_error(loader->runtime->log_context, "plugin load failed for path '%s'", path->buffer);
+    p_plugin_error_log(loader, error);
+    p_plugin_loader_rollback(loader, plugin);
+
+    return error;
+  }
+
+  plugin->plugin_initialized = TRUE;
+
+  loader->plugin_count++;
+
+  *out_plugin = plugin;
+
+  echo_info(loader->runtime->log_context, "successfully loaded plugin '%s' (path='%s')", plugin->metadata.plugin_identifier, path->buffer);
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+NexusError *proteus_plugin_loader_plugin_replace(PPluginLoader *loader, PPlugin *plugin, const NexusPath *path) {
+  NexusError *error;
+  PPlugin    *successor;
+  PPlugin     replaced;
+  uint_large  i;
+
+  NexusError         *resume_error;
+  ProteusState        state;
+  const ProteusState *carried    = NULL; /* What the successor loads from. */
+  byte               *state_copy = NULL;
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL && plugin != NULL && path != NULL, "Invalid replacement arguments.");
   NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
+  NEXUS_PROGRAM_PRECONDITION(plugin->plugin_initialized && !plugin->plugin_failed, "plugin must be loaded and not failed");
+
+  /* --- ADMIT THE SUCCESSOR --- */
+
+  error = p_plugin_loader_plugin_open(loader, path, plugin, &successor);
+
+  if (successor == NULL) {
+    return error;
+  }
+
+  /* --- SUSPEND THE OLD PLUGIN --- */
+
+  if (plugin->lifecycle.suspend != NULL) {
+    nexus_memory_object_clear(state);
+    error = plugin->lifecycle.suspend(plugin->user_data, &state);
+
+    if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      error = p_plugin_callback_error_create(loader, plugin, error, GLOBAL_PROTEUS_LIBRARY_REPLACEMENT_REFUSED, "suspension");
+
+      p_plugin_error_log(loader, error);
+      p_plugin_loader_rollback(loader, successor);
+
+      return error;
+    }
+
+    carried = &state;
+  }
+
+  /* --- INITIALIZE THE SUCCESSOR --- */
+
+  if (carried != NULL && state.data == NULL && state.size != 0U) {
+    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_REPLACEMENT_REFUSED, "plugin '%s' suspended with a state size but no data",
+                                        plugin->metadata.plugin_identifier);
+  } else {
+    /* The copy is the host's, so it survives whatever happens to the old image. */
+    if (carried != NULL && state.size != 0U) {
+      state_copy = (byte *)nexus_memory_allocate(state.size);
+      nexus_memory_bytes_copy(state.data, state_copy, state.size);
+      state.data = state_copy;
+    }
+
+    error = successor->lifecycle.load(carried, &successor->user_data);
+
+    if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      error = p_plugin_callback_error_create(loader, successor, error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "initialization");
+    }
+
+    if (state_copy != NULL) {
+      nexus_memory_deallocate(state_copy);
+    }
+  }
+
+  /* --- RESUME THE OLD PLUGIN IF THAT FAILED --- */
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    p_plugin_error_log(loader, error);
+    p_plugin_loader_rollback(loader, successor);
+
+    if (carried == NULL) {
+      return error;
+    }
+
+    resume_error = plugin->lifecycle.resume(plugin->user_data);
+
+    if (resume_error != NULL && resume_error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+      return error;
+    }
+
+    plugin->plugin_failed = TRUE;
+    p_plugin_loader_bindings_clear(loader, plugin);
+
+    resume_error = p_plugin_callback_error_create(loader, plugin, resume_error, GLOBAL_PROTEUS_LIBRARY_PLUGIN_FAILED, "resume");
+    p_plugin_error_log(loader, resume_error);
+
+    return resume_error;
+  }
+
+  successor->plugin_initialized = TRUE;
+
+  /* --- EXCHANGE --- */
+
+  /* The host's handle now holds the successor, and successor the old image. */
+  replaced   = *plugin;
+  *plugin    = *successor;
+  *successor = replaced;
+
+  for (i = 0; i < nexus_data_list_length_get(loader->bindings); i++) {
+    const PPluginBinding *binding = (const PPluginBinding *)nexus_data_list_at_const(loader->bindings, i);
+
+    if (binding->plugin == plugin) {
+      p_plugin_loader_table_fill(loader, plugin, &binding->declaration, binding->table);
+    }
+  }
+
+  /* --- RETIRE THE OLD PLUGIN --- */
+
+  error = successor->lifecycle.unload(successor->user_data);
+
+  if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    /* The successor is in service, so the replacement stands. The old plugin may
+       still be using its image, which therefore stays until the loader goes. */
+    error = p_plugin_callback_error_create(loader, successor, error, GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE, "deinitialization");
+    p_plugin_error_log(loader, error);
+
+    successor->next_pending_cleanup = loader->pending_cleanup;
+    loader->pending_cleanup         = successor;
+  } else {
+    p_plugin_loader_rollback(loader, successor);
+  }
+
+  echo_info(loader->runtime->log_context, "successfully replaced plugin '%s' (path='%s')", plugin->metadata.plugin_identifier, path->buffer);
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+/* Summary: leave the plugin's lifecycle and unload its image, failed or not. */
+static NexusError *p_plugin_loader_plugin_deinitialize(PPluginLoader *loader, PPlugin *plugin) {
+  NexusError *error;
+  boolean     was_active;
 
   was_active = plugin->plugin_initialized || plugin->library_loaded;
 
@@ -1635,6 +1842,15 @@ NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
+NexusError *proteus_plugin_loader_plugin_unload(PPluginLoader *loader, PPlugin *plugin) {
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(plugin != NULL, "plugin must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
+  NEXUS_PROGRAM_PRECONDITION(!plugin->plugin_failed, "a failed plugin can only be destroyed");
+
+  return p_plugin_loader_plugin_deinitialize(loader, plugin);
+}
+
 NexusError *proteus_plugin_loader_plugin_destroy(PPluginLoader *loader, PPlugin *plugin) {
   NexusError *error;
 
@@ -1642,7 +1858,7 @@ NexusError *proteus_plugin_loader_plugin_destroy(PPluginLoader *loader, PPlugin 
   NEXUS_PROGRAM_PRECONDITION(plugin != NULL, "plugin must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
 
-  error = proteus_plugin_loader_plugin_unload(loader, plugin);
+  error = p_plugin_loader_plugin_deinitialize(loader, plugin);
 
   /* Only the native unload reports residency, after deinitialization succeeded.
      The loader takes over the cleanup so the caller is not held by it. */

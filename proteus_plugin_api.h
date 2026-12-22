@@ -95,8 +95,10 @@ typedef struct ProteusPluginMetadata {
 
 /*
 State carried across a replacement. data stays owned by the plugin that returned
-it and must stay valid until that plugin is unloaded or resumed. version is the
-plugin's own.
+it and must stay valid until that plugin is unloaded or resumed. The successor's
+load is given a copy, valid during that call. version is the plugin's own: a load
+that does not know it returns an error, and the old plugin resumes. data may be
+NULL only when size is 0.
 */
 typedef struct ProteusState {
   const byte *data;
@@ -106,8 +108,11 @@ typedef struct ProteusState {
 
 /*
 Every callback returns NEXUS_PROGRAM_ERROR_SUCCESS() or a Nexus error. load gets
-a NULL state on a first load. load and unload are required; suspend and resume
-are both set or both NULL.
+a NULL state on a first load, and when the plugin it replaces has no suspend.
+load and unload are required; suspend and resume are both set or both NULL.
+suspend releases what the successor needs to claim; returning an error means the
+plugin is still running. resume takes it back. unload must accept a suspended
+instance.
 */
 typedef NexusError *ProteusPluginLoadFn(const ProteusState *state, void **out_user_data);
 typedef NexusError *ProteusPluginUnloadFn(void *user_data);
