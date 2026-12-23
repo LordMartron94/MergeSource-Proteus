@@ -272,4 +272,27 @@ proteus_replacement_fixture(wide_other 7 P_REPLACEMENT_WIDE=1 P_REPLACEMENT_OTHE
 
 add_test(NAME proteus_replacement COMMAND proteus_replacement_tests)
 
+# Its load fails and its image cannot leave the process.
+proteus_replacement_fixture(pinned_fail_load 3 P_REPLACEMENT_STATELESS=1 P_REPLACEMENT_FAIL_LOAD=1)
+target_link_options(proteus_replacement_pinned_fail_load PRIVATE "-Wl,-z,nodelete")
+
+endif()
+
+# --- ADMISSION ---
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+add_executable(proteus_admission_tests p_admission_tests.c)
+target_link_libraries(proteus_admission_tests PRIVATE MergeSource::Options Proteus::Proteus)
+set_target_properties(proteus_admission_tests PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(proteus_admission_tests
+    proteus_replacement_stateless_1 proteus_replacement_stateless_2 proteus_replacement_fail_load
+    proteus_replacement_pinned_fail_load)
+target_compile_definitions(proteus_admission_tests PRIVATE
+    P_ADMISSION_PLUGIN_PATH="$<TARGET_FILE:proteus_replacement_stateless_1>"
+    P_ADMISSION_OTHER_PATH="$<TARGET_FILE:proteus_replacement_stateless_2>"
+    P_ADMISSION_FAIL_LOAD_PATH="$<TARGET_FILE:proteus_replacement_fail_load>"
+    P_ADMISSION_PINNED_PATH="$<TARGET_FILE:proteus_replacement_pinned_fail_load>"
+    P_ADMISSION_COPY_PATH="${CMAKE_CURRENT_BINARY_DIR}/admitted.so")
+add_test(NAME proteus_admission COMMAND proteus_admission_tests)
+
 endif()

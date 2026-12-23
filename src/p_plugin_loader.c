@@ -68,6 +68,7 @@ struct PPlugin {
   NexusDataList *uses;   /* PPluginContractUse */
   void *const   *tables; /* In the loaded image, one per use. */
 
+  boolean startable; /* Admitted, and neither started nor unloaded. */
   boolean library_loaded;
   boolean plugin_initialized;
   boolean plugin_failed; /* Suspended and could not resume: only destroy is left. */
@@ -1410,12 +1411,12 @@ static NexusError *p_plugin_loader_successor_check(const PPluginLoader *loader, 
 }
 
 /*
-Summary: admit an image, check its contracts, load it and fill its imports. The
-plugin's lifecycle has not been entered yet.
+Summary: capture an image and check all that its bytes can tell. None of its
+code runs.
 Params:
   predecessor  the running plugin the image is to replace, or NULL
 */
-static NexusError *p_plugin_loader_plugin_open(PPluginLoader *loader, const NexusPath *path, const PPlugin *predecessor, PPlugin **out_plugin) {
+static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const NexusPath *path, const PPlugin *predecessor, PPlugin **out_plugin) {
   NexusError *error;
 
   PDynamicLibrary *library;
@@ -1426,9 +1427,6 @@ static NexusError *p_plugin_loader_plugin_open(PPluginLoader *loader, const Nexu
 
   const void *descriptor_file_data;
   uint_large  descriptor_size;
-
-  void                   *descriptor_data;
-  ProteusPluginDescriptor descriptor;
 
   boolean strict;
 
@@ -1455,6 +1453,7 @@ static NexusError *p_plugin_loader_plugin_open(PPluginLoader *loader, const Nexu
 
   plugin->owner                = loader;
   plugin->library              = library;
+  plugin->startable            = FALSE;
   plugin->library_loaded       = FALSE;
   plugin->plugin_initialized   = FALSE;
   plugin->plugin_failed        = FALSE;
@@ -1595,67 +1594,6 @@ static NexusError *p_plugin_loader_plugin_open(PPluginLoader *loader, const Nexu
   - Persistent publisher identity, key rotation and credential management.
   */
 
-  /* --- LIBRARY LOADING --- */
-
-  echo_debug(loader->runtime->log_context, "plugin '%s' passed pre-load validation; loading native library", plugin->metadata.plugin_identifier);
-
-  error = proteus_dynamic_library_load(library);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    error = NEXUS_PROGRAM_ERRORS_FORWARD(error);
-
-    goto failure;
-  }
-
-  plugin->library_loaded = TRUE;
-
-  /* --- RUNTIME DESCRIPTOR RETRIEVAL --- */
-
-  error = proteus_dynamic_library_symbol_get(library, PROTEUS_PLUGIN_DESCRIPTOR_SYMBOL, &descriptor_data);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    error = NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' could not resolve its runtime descriptor",
-                                      plugin->metadata.plugin_identifier);
-
-    goto failure;
-  }
-
-  if (descriptor_data == NULL) {
-    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' has NULL runtime descriptor",
-                                        plugin->metadata.plugin_identifier);
-
-    goto failure;
-  }
-
-  nexus_memory_bytes_copy(descriptor_data, &descriptor, NEXUS_SIZEOF(descriptor));
-
-  /* --- CALLBACK AND TABLE VALIDATION --- */
-
-  if (descriptor.lifecycle == NULL) {
-    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' has no lifecycle", plugin->metadata.plugin_identifier);
-
-    goto failure;
-  }
-
-  plugin->lifecycle = *descriptor.lifecycle;
-
-  if ((plugin->lifecycle.suspend == NULL) != (plugin->lifecycle.resume == NULL)) {
-    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' has incomplete lifecycle callbacks",
-                                        plugin->metadata.plugin_identifier);
-
-    goto failure;
-  }
-
-  if (descriptor.table_count != nexus_data_list_length_get(plugin->uses) || descriptor.tables == NULL) {
-    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_CONTRACT, "plugin '%s' has tables that do not match its interfaces",
-                                        plugin->metadata.plugin_identifier);
-
-    goto failure;
-  }
-
-  plugin->tables = descriptor.tables;
-  p_plugin_loader_imports_fill(loader, plugin);
-
   *out_plugin = plugin;
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
@@ -1667,6 +1605,120 @@ failure:
   p_plugin_loader_rollback(loader, plugin);
 
   return error;
+}
+
+/*
+Summary: give an admitted image to the native loader and fill its imports. The
+plugin's lifecycle is not entered. A failure leaves the cleanup to the caller.
+*/
+static NexusError *p_plugin_loader_image_load(PPluginLoader *loader, PPlugin *plugin) {
+  NexusError *error;
+
+  void                   *descriptor_data;
+  ProteusPluginDescriptor descriptor;
+
+  /* --- LIBRARY LOADING --- */
+
+  echo_debug(loader->runtime->log_context, "plugin '%s' passed pre-load validation; loading native library", plugin->metadata.plugin_identifier);
+
+  error = proteus_dynamic_library_load(plugin->library);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERRORS_FORWARD(error);
+  }
+
+  plugin->library_loaded = TRUE;
+
+  /* --- RUNTIME DESCRIPTOR RETRIEVAL --- */
+
+  error = proteus_dynamic_library_symbol_get(plugin->library, PROTEUS_PLUGIN_DESCRIPTOR_SYMBOL, &descriptor_data);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' could not resolve its runtime descriptor",
+                                     plugin->metadata.plugin_identifier);
+  }
+
+  if (descriptor_data == NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' has NULL runtime descriptor",
+                                       plugin->metadata.plugin_identifier);
+  }
+
+  nexus_memory_bytes_copy(descriptor_data, &descriptor, NEXUS_SIZEOF(descriptor));
+
+  /* --- CALLBACK AND TABLE VALIDATION --- */
+
+  if (descriptor.lifecycle == NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' has no lifecycle", plugin->metadata.plugin_identifier);
+  }
+
+  plugin->lifecycle = *descriptor.lifecycle;
+
+  if ((plugin->lifecycle.suspend == NULL) != (plugin->lifecycle.resume == NULL)) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' has incomplete lifecycle callbacks",
+                                       plugin->metadata.plugin_identifier);
+  }
+
+  if (descriptor.table_count != nexus_data_list_length_get(plugin->uses) || descriptor.tables == NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_CONTRACT, "plugin '%s' has tables that do not match its interfaces",
+                                       plugin->metadata.plugin_identifier);
+  }
+
+  plugin->tables = descriptor.tables;
+  p_plugin_loader_imports_fill(loader, plugin);
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+/*
+Summary: admit an image and load it. The plugin's lifecycle has not been entered
+yet.
+Params:
+  predecessor  the running plugin the image is to replace, or NULL
+*/
+static NexusError *p_plugin_loader_plugin_open(PPluginLoader *loader, const NexusPath *path, const PPlugin *predecessor, PPlugin **out_plugin) {
+  NexusError *error;
+  PPlugin    *plugin;
+
+  *out_plugin = NULL;
+
+  error = p_plugin_loader_image_admit(loader, path, predecessor, &plugin);
+
+  if (plugin == NULL) {
+    return error;
+  }
+
+  error = p_plugin_loader_image_load(loader, plugin);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    echo_error(loader->runtime->log_context, "plugin load failed for path '%s'", path->buffer);
+    p_plugin_error_log(loader, error);
+    p_plugin_loader_rollback(loader, plugin);
+
+    return error;
+  }
+
+  *out_plugin = plugin;
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+/*
+Summary: enter the lifecycle of a loaded image, with no state to carry over.
+*/
+static NexusError *p_plugin_loader_lifecycle_load(PPluginLoader *loader, PPlugin *plugin) {
+  NexusError *error = NEXUS_PROGRAM_ERROR_SUCCESS();
+
+  if (plugin->lifecycle.load != NULL) {
+    error = plugin->lifecycle.load(NULL, &plugin->user_data);
+  }
+
+  if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return p_plugin_callback_error_create(loader, plugin, error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "initialization");
+  }
+
+  plugin->plugin_initialized = TRUE;
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
 NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin) {
@@ -1687,15 +1739,9 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
 
   /* --- INITIALIZE PLUGIN --- */
 
-  error = NEXUS_PROGRAM_ERROR_SUCCESS();
+  error = p_plugin_loader_lifecycle_load(loader, plugin);
 
-  if (plugin->lifecycle.load != NULL) {
-    error = plugin->lifecycle.load(NULL, &plugin->user_data);
-  }
-
-  if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    error = p_plugin_callback_error_create(loader, plugin, error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "initialization");
-
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     echo_error(loader->runtime->log_context, "plugin load failed for path '%s'", path->buffer);
     p_plugin_error_log(loader, error);
     p_plugin_loader_rollback(loader, plugin);
@@ -1703,13 +1749,73 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
     return error;
   }
 
-  plugin->plugin_initialized = TRUE;
-
   loader->plugin_count++;
 
   *out_plugin = plugin;
 
   echo_info(loader->runtime->log_context, "successfully loaded plugin '%s' (path='%s')", plugin->metadata.plugin_identifier, path->buffer);
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+NexusError *proteus_plugin_loader_plugin_admit(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin) {
+  NexusError *error;
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(path != NULL, "path must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(out_plugin != NULL, "out_plugin must not be NULL");
+
+  error = p_plugin_loader_image_admit(loader, path, NULL, out_plugin);
+
+  if (*out_plugin == NULL) {
+    return error;
+  }
+
+  (*out_plugin)->startable = TRUE;
+  loader->plugin_count++;
+
+  echo_info(loader->runtime->log_context, "admitted plugin '%s' (path='%s')", (*out_plugin)->metadata.plugin_identifier, path->buffer);
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+NexusError *proteus_plugin_loader_plugin_start(PPluginLoader *loader, PPlugin *plugin) {
+  NexusError *error;
+  NexusError *cleanup_error;
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL && plugin != NULL, "Invalid start arguments.");
+  NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
+  NEXUS_PROGRAM_PRECONDITION(plugin->startable, "plugin must be admitted, and neither started nor unloaded");
+
+  plugin->startable = FALSE;
+
+  /* The imports are filled from what the host offers now. */
+  error = p_plugin_loader_interfaces_check(loader, plugin);
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = p_plugin_loader_image_load(loader, plugin);
+  }
+
+  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
+    error = p_plugin_loader_lifecycle_load(loader, plugin);
+  }
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    echo_error(loader->runtime->log_context, "failed to start plugin '%s'", plugin->metadata.plugin_identifier);
+    p_plugin_error_log(loader, error);
+
+    /* The handle stays the caller's, so only the native image goes. */
+    plugin->user_data = NULL;
+    cleanup_error     = p_plugin_library_unload(plugin);
+
+    if (cleanup_error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      p_plugin_error_log(loader, cleanup_error);
+    }
+
+    return error;
+  }
+
+  echo_info(loader->runtime->log_context, "successfully started plugin '%s'", plugin->metadata.plugin_identifier);
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
@@ -1872,7 +1978,8 @@ static NexusError *p_plugin_loader_plugin_deinitialize(PPluginLoader *loader, PP
   NexusError *error;
   boolean     was_active;
 
-  was_active = plugin->plugin_initialized || plugin->library_loaded;
+  was_active        = plugin->plugin_initialized || plugin->library_loaded;
+  plugin->startable = FALSE;
 
   /* --- DEINITIALIZE PLUGIN --- */
 
@@ -1976,4 +2083,38 @@ ProteusPluginMetadata proteus_plugin_loader_plugin_metadata_get(PPluginLoader *l
   NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
 
   return plugin->metadata;
+}
+
+uint32 proteus_plugin_loader_plugin_interface_count_get(PPluginLoader *loader, PPlugin *plugin) {
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(plugin != NULL, "plugin must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
+
+  return (uint32)nexus_data_list_length_get(plugin->uses);
+}
+
+ProteusPluginInterface proteus_plugin_loader_plugin_interface_get(PPluginLoader *loader, PPlugin *plugin, uint32 index) {
+  const PPluginContractUse *use;
+  ProteusPluginInterface    declared;
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(plugin != NULL, "plugin must not be NULL");
+  NEXUS_PROGRAM_PRECONDITION(plugin->owner == loader, "plugin must belong to loader");
+  NEXUS_PROGRAM_PRECONDITION(index < nexus_data_list_length_get(plugin->uses), "index must be below the interface count");
+
+  use = (const PPluginContractUse *)nexus_data_list_at_const(plugin->uses, index);
+
+  nexus_memory_object_clear(declared);
+  declared.direction   = use->direction;
+  declared.declaration = use->declaration;
+
+  /* The copy has no schema behind it, and must not claim one. */
+  declared.declaration.record_size = (uint32)NEXUS_SIZEOF(declared.declaration);
+
+  if (use->direction == PROTEUS_INTERFACE_REQUIRES) {
+    declared.presence   = use->presence;
+    declared.constraint = use->constraint;
+  }
+
+  return declared;
 }

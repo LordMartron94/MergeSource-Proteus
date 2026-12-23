@@ -37,7 +37,9 @@ register.
   flawed versions with `proteus_plugin_loader_plugin_constraint_set`. The
   downgrade refusal applies to replacement only.
 - Removing a signer or hash does not unload running plugins. Proteus keeps no
-  revocation list and nothing on disk, and signatures do not expire.
+  revocation list and nothing on disk, and signatures do not expire. The same
+  holds for a plugin that is admitted and not yet started: it can still be
+  started until you destroy it.
 - `allow_unauthenticated` admits any well-formed plugin, so any file the host
   can be made to open runs with the host's rights.
 - The low-level `proteus_dynamic_library_*` functions authenticate nothing.

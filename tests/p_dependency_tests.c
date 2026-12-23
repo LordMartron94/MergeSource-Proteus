@@ -40,6 +40,10 @@ static void p_dependency_load_refused_check(PPluginLoader *loader, const char *p
   P_DEPENDENCY_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_DISALLOWED_DEPENDENCY);
   P_DEPENDENCY_CHECK(nexus_strings_string_contains(error->message, named));
   P_DEPENDENCY_CHECK(plugin == NULL);
+
+  error = proteus_plugin_loader_plugin_admit(loader, &path, &plugin);
+  P_DEPENDENCY_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_DISALLOWED_DEPENDENCY);
+  P_DEPENDENCY_CHECK(plugin == NULL);
   P_DEPENDENCY_CHECK(p_dependency_tests_marks == 0U);
 }
 
@@ -144,6 +148,11 @@ static void p_dependency_disguised_table_refused(ProteusRuntime *runtime) {
 
   error = proteus_plugin_loader_plugin_load(loader, &path, &plugin);
 
+  P_DEPENDENCY_CHECK(error->code == GLOBAL_NEXUS_ERROR_FORWARD);
+  P_DEPENDENCY_CHECK(error->contained_error->code == GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY);
+  P_DEPENDENCY_CHECK(plugin == NULL);
+
+  error = proteus_plugin_loader_plugin_admit(loader, &path, &plugin);
   P_DEPENDENCY_CHECK(error->code == GLOBAL_NEXUS_ERROR_FORWARD);
   P_DEPENDENCY_CHECK(error->contained_error->code == GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY);
   P_DEPENDENCY_CHECK(plugin == NULL);
@@ -292,6 +301,11 @@ static void p_dependency_overlaid_table_refused(ProteusRuntime *runtime) {
   error = proteus_plugin_loader_plugin_load(loader, &path, &plugin);
 
   P_DEPENDENCY_CHECK(p_dependency_tests_marks == 0U);
+  P_DEPENDENCY_CHECK(error->code == GLOBAL_NEXUS_ERROR_FORWARD);
+  P_DEPENDENCY_CHECK(error->contained_error->code == GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY);
+  P_DEPENDENCY_CHECK(plugin == NULL);
+
+  error = proteus_plugin_loader_plugin_admit(loader, &path, &plugin);
   P_DEPENDENCY_CHECK(error->code == GLOBAL_NEXUS_ERROR_FORWARD);
   P_DEPENDENCY_CHECK(error->contained_error->code == GLOBAL_PROTEUS_LIBRARY_INVALID_LIBRARY);
   P_DEPENDENCY_CHECK(plugin == NULL);

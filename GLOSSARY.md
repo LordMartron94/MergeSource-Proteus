@@ -23,6 +23,11 @@ _Avoid_: Library (which suggests an API to link against)
 The frozen bytes of a candidate, which are both what is checked and what runs.
 _Avoid_: Snapshot, copy
 
+**Admission**:
+Deciding from an **Image** alone whether a **Plugin** may run. An admitted
+**Plugin** has run no code until it is started.
+_Avoid_: Preload, registration
+
 **Interface**:
 A named, versioned set of functions that one side of the **Host** and **Plugin**
 pair provides and the other requires.

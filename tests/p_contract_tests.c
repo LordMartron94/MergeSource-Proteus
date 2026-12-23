@@ -155,13 +155,19 @@ static PPluginLoader *p_contract_host_create(ProteusRuntime *runtime, const PTes
 }
 
 /*
-The load is refused with the code, and no code of the plugin has run.
+The load and the admission are refused with the code, and no code of the plugin
+has run.
 */
 static void p_contract_refusal_check(PPluginLoader *loader, const char *plugin_path, NexusErrorCode code) {
   PPlugin    *plugin      = NULL;
   NexusPath   path        = nexus_filesystem_path_create(plugin_path);
   uint32      constructed = p_contract_constructed;
   NexusError *error       = proteus_plugin_loader_plugin_load(loader, &path, &plugin);
+
+  P_CONTRACT_CHECK(error->code == code);
+  P_CONTRACT_CHECK(plugin == NULL);
+
+  error = proteus_plugin_loader_plugin_admit(loader, &path, &plugin);
 
   P_CONTRACT_CHECK(error->code == code);
   P_CONTRACT_CHECK(plugin == NULL);

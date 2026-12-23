@@ -49,6 +49,10 @@ static boolean p_version_load_check(ProteusRuntime *runtime, const char *identif
   } else {
     P_VERSION_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_REJECTED_VERSION);
     P_VERSION_CHECK(plugin == NULL);
+
+    error = proteus_plugin_loader_plugin_admit(loader, &path, &plugin);
+    P_VERSION_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_REJECTED_VERSION);
+    P_VERSION_CHECK(plugin == NULL);
     P_VERSION_CHECK(p_version_constructed == constructed);
   }
 

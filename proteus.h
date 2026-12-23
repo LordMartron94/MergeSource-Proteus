@@ -308,14 +308,31 @@ typedef struct PPluginLoaderConfiguration {
 } PPluginLoaderConfiguration;
 
 /*
-Summary: PPlugin, the handle of one loaded plugin.
+Summary: PPlugin, the handle of one admitted or loaded plugin.
 Ownership:
-  From proteus_plugin_loader_plugin_load; release with
-  proteus_plugin_loader_plugin_destroy. It stays the same handle across a
-  replacement. After an unload it is good only for destroy and metadata_get.
+  From proteus_plugin_loader_plugin_load or _admit; release with
+  proteus_plugin_loader_plugin_destroy. It stays the same handle across a start
+  and a replacement. After an unload or a failed start it is good only for
+  unload, destroy and the functions that read what the image declares.
 Thread-safety: serialize operations on its loader.
 */
 typedef struct PPlugin PPlugin;
+
+/*
+Summary: ProteusPluginInterface, one interface an image requires or provides.
+Fields:
+  direction    PROTEUS_INTERFACE_REQUIRES or PROTEUS_INTERFACE_PROVIDES
+  presence     PROTEUS_REQUIRED or PROTEUS_OPTIONAL; zero for a provided one
+  constraint   the versions a required interface accepts; zero for a provided one
+  declaration  the identifier, version and function count, without the schema
+*/
+typedef struct ProteusPluginInterface {
+  uint32 direction;
+  uint32 presence;
+
+  ProteusVersionConstraint    constraint;
+  ProteusInterfaceDeclaration declaration;
+} ProteusPluginInterface;
 
 /*
 Summary: proteus_plugin_loader_create makes a loader with an admission policy.
@@ -572,7 +589,7 @@ Description:
 /*
 Summary: proteus_plugin_loader_interface_provide offers an interface to plugins.
 Description:
-  Plugins loaded from now on are given it.
+  Plugins loaded or started from now on are given it.
 Params:
   loader       borrowed
   declaration  &proteus_interface_Name; copied
@@ -629,9 +646,62 @@ extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_bind(PPluginLoad
                                                                      const ProteusInterfaceDeclaration *declaration, void *out_table);
 
 /*
+Summary: proteus_plugin_loader_plugin_admit verifies one plugin without running it.
+Description:
+  Does what proteus_plugin_loader_plugin_load does up to, and not including, the
+  native load, so no plugin code runs, constructors included. The plugin's
+  metadata and declared interfaces can then be read, and
+  proteus_plugin_loader_plugin_start runs exactly this image later.
+  The interfaces are compared here too, so a plugin that requires one the host
+  does not offer yet is refused: offer and require everything before admitting.
+  Trust, version constraints and allowed dependencies are decided here: changing
+  them afterwards, like removing trust from a running plugin, does not reach an
+  admitted one. Destroy it to withdraw it.
+  An admitted plugin accepts start, destroy, metadata_get, interface_count_get
+  and interface_get. unload succeeds, runs nothing and gives up the admission,
+  after which start is no longer valid. bind and replace assert.
+Params:
+  loader      borrowed
+  path        borrowed for the call
+  out_plugin  out; NULL on failure
+Ownership:
+  Release *out_plugin with proteus_plugin_loader_plugin_destroy, started or not,
+  before the loader. path is not reopened after the call.
+Errors:
+  NULL arguments assert. Refuses with the codes of
+  proteus_plugin_loader_plugin_load, without those of native loading and of the
+  load callback.
+Thread-safety: serialize operations on a loader.
+*/
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_admit(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
+/*
+Summary: proteus_plugin_loader_plugin_start loads an admitted plugin.
+Description:
+  Compares the plugin's interfaces with what the host offers and requires now,
+  because they may have changed since admission. Then gives the admitted image
+  to the native loader, fills its imports and calls its load callback. The file
+  is not read again.
+Params:
+  loader  borrowed; owner of the plugin
+  plugin  borrowed; admitted, and neither started nor unloaded
+Ownership: loader and plugin are borrowed. The handle stays the caller's,
+  success or not.
+Errors:
+  NULL arguments, a foreign plugin, or one that is not waiting to start assert.
+  Returns MISSING_INTERFACE, INCOMPATIBLE_INTERFACE, SCHEMA_MISMATCH or
+  MISSING_SCHEMA before any plugin code runs, or LOAD_FAILURE or
+  INVALID_CONTRACT from native loading, the lifecycle and table checks and the
+  load callback. After any of them the plugin is not loaded, cannot be started
+  again and accepts unload, destroy, metadata_get, interface_count_get and
+  interface_get.
+Thread-safety: serialize operations on a loader.
+*/
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_start(PPluginLoader *loader, PPlugin *plugin);
+/*
 Summary: proteus_plugin_loader_plugin_load admits, checks and loads one plugin.
 Description:
-  In order: capture the file into an image; check its ELF structure, metadata
+  It is proteus_plugin_loader_plugin_admit and _start in one call, and leaves
+  no handle behind when either fails. In order: capture the file into an image; check its ELF structure, metadata
   and Proteus ABI version; authenticate it; apply the version constraint and the
   dependency list; compare its interfaces with the host's. Only then is the
   image given to the native loader, which runs its constructors, and after that
@@ -664,10 +734,12 @@ Summary: proteus_plugin_loader_plugin_unload unloads a plugin, keeping the handl
 Description:
   Runs the unload callback and unloads the image.
   Zeroes the tables bound to the plugin. Unloading twice succeeds. The handle
-  is then good only for destroy and metadata_get.
+  is then good only for destroy, metadata_get, interface_count_get and
+  interface_get. On an admitted plugin that was not started, runs nothing.
 Ownership: loader and plugin are borrowed.
 Errors:
-  NULL arguments, a foreign plugin, or a failed one assert. Returns
+  NULL arguments, a foreign plugin, or one whose replacement returned
+  PLUGIN_FAILED assert. A failed start is not that case. Returns
   UNLOAD_FAILURE when the callback fails, which leaves the plugin loaded and
   its tables bound, or a forwarded native error; the root cause is RESIDENT
   while the image stays in the process.
@@ -712,6 +784,8 @@ Thread-safety: serialize operations on a loader, and keep every call into the
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_replace(PPluginLoader *loader, PPlugin *plugin, const NexusPath *path);
 /*
 Summary: proteus_plugin_loader_plugin_destroy unloads a plugin and releases it.
+Description:
+  Releases an admitted plugin that was never started without running it.
 Params:
   loader  borrowed; owner of the plugin
   plugin  consumed on success, retained on failure
@@ -733,3 +807,22 @@ Errors: NULL arguments or a foreign plugin assert.
 Thread-safety: serialize operations on a loader.
 */
 extern ProteusPluginMetadata proteus_plugin_loader_plugin_metadata_get(PPluginLoader *loader, PPlugin *plugin);
+/*
+Summary: proteus_plugin_loader_plugin_interface_count_get counts declarations.
+Returns: how many interfaces the image declares it requires or provides.
+Ownership: loader and plugin are borrowed.
+Errors: NULL arguments or a foreign plugin assert.
+Thread-safety: serialize operations on a loader.
+*/
+extern uint32 proteus_plugin_loader_plugin_interface_count_get(PPluginLoader *loader, PPlugin *plugin);
+/*
+Summary: proteus_plugin_loader_plugin_interface_get reads one declaration.
+Params:
+  index  below interface_count_get; the order is that of the image
+Returns: a copy of what the image declares, whether or not the host offers or
+  requires that interface.
+Ownership: loader and plugin are borrowed.
+Errors: NULL arguments, a foreign plugin or an index out of range assert.
+Thread-safety: serialize operations on a loader.
+*/
+extern ProteusPluginInterface proteus_plugin_loader_plugin_interface_get(PPluginLoader *loader, PPlugin *plugin, uint32 index);

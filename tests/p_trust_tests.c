@@ -27,6 +27,10 @@ static boolean p_trust_load_check(PPluginLoader *loader, const char *plugin_path
     P_TRUST_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_UNAUTHENTICATED);
     P_TRUST_CHECK(plugin == NULL);
 
+    error = proteus_plugin_loader_plugin_admit(loader, &path, &plugin);
+    P_TRUST_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_UNAUTHENTICATED);
+    P_TRUST_CHECK(plugin == NULL);
+
     return FALSE;
   }
 

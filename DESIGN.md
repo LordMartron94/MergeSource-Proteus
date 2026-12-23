@@ -45,6 +45,9 @@ authentication, version constraint, successor rules (replacement only),
 dependency names, interfaces and schemas, native load, lifecycle and table
 checks, imports, `load`.
 
+Admission is that order up to the native load, and start is the rest, preceded
+by the interface and schema comparison again. A load is the two in one call.
+
 ## 4. Internal parts
 
 | File | Owns |

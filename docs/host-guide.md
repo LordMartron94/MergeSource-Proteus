@@ -275,6 +275,47 @@ out and keeps the layouts of listed structs, which are still compared.
 `pedantic_mode` requires signatures, and requires every type that is not a
 scalar to appear in the interface's type list.
 
+## Admit now, start later
+
+`proteus_plugin_loader_plugin_load` is admission and start in one call. Take the
+two apart when you need to know what a plugin declares before any of its code
+runs, for instance to decide which plugins to start and in what order.
+
+```c
+if (host_check(proteus_plugin_loader_plugin_admit(loader, &path, &plugin))) {
+  ProteusPluginMetadata metadata = proteus_plugin_loader_plugin_metadata_get(loader, plugin);
+  uint32                count    = proteus_plugin_loader_plugin_interface_count_get(loader, plugin);
+  uint32                i;
+
+  for (i = 0U; i < count; i++) {
+    ProteusPluginInterface use = proteus_plugin_loader_plugin_interface_get(loader, plugin, i);
+
+    consider(metadata.plugin_identifier, use.direction, use.declaration.identifier);
+  }
+
+  if (host_check(proteus_plugin_loader_plugin_start(loader, plugin)) &&
+      host_check(PROTEUS_BIND(loader, plugin, ExampleGreeter, &greeter))) {
+    run(&greeter);
+  }
+
+  (void)host_check(proteus_plugin_loader_plugin_destroy(loader, plugin));
+}
+```
+
+Admission captures the file and checks everything a load checks before the
+native loader sees it, with the same errors. That includes the interfaces, so
+offer and require all of yours before admitting. No plugin code runs, constructors
+included. `start` runs exactly the captured image, whatever has happened to the
+file since. It compares interfaces again, because the host's tables may have
+changed, but not trust, version constraints or dependency names: to withdraw an
+admitted plugin, destroy it.
+
+Until it is started a plugin has no lifecycle. `destroy` and the functions that
+read its metadata and interfaces work, `unload` runs nothing and gives up the
+admission, and `bind` and `replace` are programmer errors. A start that fails
+leaves the handle yours to destroy; admit the file again to retry. Admitted
+plugins, like loaded ones, are destroyed before the loader.
+
 ## Native dependencies
 
 ```c
