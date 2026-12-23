@@ -9,11 +9,11 @@ sides are compiled from one description of the functions.
 /*
 What the host offers to plugins.
 */
-#define GREETER_LOG_FUNCTIONS(F) F(void, write, const char *, text)
+#define GREETER_LOG_FUNCTIONS(F, I) F(I, void, write, const char *, text)
 PROTEUS_INTERFACE_DEFINE(ExampleLog, "example.log", 1, 0, GREETER_LOG_FUNCTIONS, PROTEUS_NO_TYPES)
 
 /*
 What the host expects a plugin to provide.
 */
-#define GREETER_FUNCTIONS(F) F(void, greet, const char *, name)
+#define GREETER_FUNCTIONS(F, I) F(I, void, greet, const char *, name)
 PROTEUS_INTERFACE_DEFINE(ExampleGreeter, "example.greeter", 1, 0, GREETER_FUNCTIONS, PROTEUS_NO_TYPES)

@@ -294,12 +294,13 @@ Description:
   An interface is written once, as a list macro in a header the host publishes and
   both sides include:
 
-    #define LOG_FUNCTIONS(F) F(void, write, int32, level, const char *, text)
+    #define LOG_FUNCTIONS(F, I) F(I, void, write, int32, level, const char *, text)
     PROTEUS_INTERFACE_DEFINE(AppLog, "app.log", 1, 0, LOG_FUNCTIONS, PROTEUS_NO_TYPES)
 
-  An entry is the return type, the function name, then up to 8 type, name pairs.
-  Array and function pointer types are typedef'd first. The definition takes no
-  semicolon and generates
+  The list takes the entry macro F and the interface name I, and passes I first to
+  every entry. An entry is then the return type, the function name and up to 8
+  type, name pairs. Array and function pointer types are typedef'd first. The
+  definition takes no semicolon and generates
 
     typedef struct AppLog {
       void *context;                                      the provider's pointer
@@ -413,12 +414,23 @@ The number of type, name pairs behind a function name; a lone one does not compi
 #define PROTEUS_JOIN_(a, b)     PROTEUS_JOIN_NOW_(a, b)
 #define PROTEUS_JOIN_NOW_(a, b) a##b
 
-#define PROTEUS_MEMBER_(return_type, ...)                       PROTEUS_JOIN_(PROTEUS_MEMBER_, PROTEUS_ARITY_(__VA_ARGS__))(return_type, __VA_ARGS__)
-#define PROTEUS_MEMBER_0_(r, f)                                 r (*f)(void *context);
-#define PROTEUS_MEMBER_1_(r, f, t1, n1)                         r (*f)(void *context, t1 n1);
-#define PROTEUS_MEMBER_2_(r, f, t1, n1, t2, n2)                 r (*f)(void *context, t1 n1, t2 n2);
-#define PROTEUS_MEMBER_3_(r, f, t1, n1, t2, n2, t3, n3)         r (*f)(void *context, t1 n1, t2 n2, t3 n3);
-#define PROTEUS_MEMBER_4_(r, f, t1, n1, t2, n2, t3, n3, t4, n4) r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4);
+/*
+Selects prefix##suffix and calls it from one replacement list: the C standard
+leaves open what expands again when a replacement list only names a macro whose
+arguments follow it.
+*/
+#define PROTEUS_DISPATCH_(prefix, suffix, ...)     PROTEUS_DISPATCH_NOW_(prefix, suffix, __VA_ARGS__)
+#define PROTEUS_DISPATCH_NOW_(prefix, suffix, ...) prefix##suffix(__VA_ARGS__)
+
+/*
+An interface's list passes its name first to every entry.
+*/
+#define PROTEUS_MEMBER_(Name, return_type, ...)         PROTEUS_DISPATCH_(PROTEUS_MEMBER_, PROTEUS_ARITY_(__VA_ARGS__), return_type, __VA_ARGS__)
+#define PROTEUS_MEMBER_0_(r, f)                         r (*f)(void *context);
+#define PROTEUS_MEMBER_1_(r, f, t1, n1)                 r (*f)(void *context, t1 n1);
+#define PROTEUS_MEMBER_2_(r, f, t1, n1, t2, n2)         r (*f)(void *context, t1 n1, t2 n2);
+#define PROTEUS_MEMBER_3_(r, f, t1, n1, t2, n2, t3, n3) r (*f)(void *context, t1 n1, t2 n2, t3 n3);
+#define PROTEUS_MEMBER_4_(r, f, t1, n1, t2, n2, t3, n3, t4, n4)                 r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4);
 #define PROTEUS_MEMBER_5_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5)         r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4, t5 n5);
 #define PROTEUS_MEMBER_6_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6) r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4, t5 n5, t6 n6);
 #define PROTEUS_MEMBER_7_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6, t7, n7)                                                              \
@@ -428,34 +440,14 @@ The number of type, name pairs behind a function name; a lone one does not compi
 #define PROTEUS_COUNT_(...) +1U
 
 /*
-The wrapper functions. Each needs the interface's name, which a list macro cannot
-pass to its entries. So each entry is first rewritten to "return type, function,
-pairs)", and two macros that call each other then read one entry at a time: each
-leaves its successor's call open, holding the name, for the next entry to close.
-Two are needed because a macro does not expand inside itself.
+The statement of a wrapper: PROTEUS_CALL_ for a void return, PROTEUS_RETURN_
+otherwise. The probe expands only when the whole return type is void, so void *
+returns a value.
 */
-#define PROTEUS_ELEMENT_(return_type, ...) return_type, __VA_ARGS__)
-#define PROTEUS_WRAPPERS_(Name, ...) PROTEUS_WALK_A_(Name, __VA_ARGS__ PROTEUS_END_, ~)
-
-/*
-An entry is the end, one returning void, or one returning a value. The probe
-expands only when the whole return type is the token it is named after, so
-void * is a value.
-*/
-#define PROTEUS_PROBE_void()         ~, VOID_ /* NOLINT(readability-identifier-naming): named after the token it matches */
-#define PROTEUS_PROBE_PROTEUS_END_() ~, END_
-#define PROTEUS_SECOND_(a, b, ...)   b
-#define PROTEUS_KIND_PICK_(...)      PROTEUS_SECOND_(__VA_ARGS__, VALUE_, ~)
-#define PROTEUS_KIND_(return_type)   PROTEUS_KIND_PICK_(PROTEUS_PROBE_##return_type())
-
-#define PROTEUS_WALK_A_(Name, return_type, ...) PROTEUS_JOIN_(PROTEUS_WALK_A_, PROTEUS_KIND_(return_type))(Name, return_type, __VA_ARGS__)
-#define PROTEUS_WALK_B_(Name, return_type, ...) PROTEUS_JOIN_(PROTEUS_WALK_B_, PROTEUS_KIND_(return_type))(Name, return_type, __VA_ARGS__)
-#define PROTEUS_WALK_A_END_(Name, return_type, ...)
-#define PROTEUS_WALK_B_END_(Name, return_type, ...)
-#define PROTEUS_WALK_A_VOID_(Name, return_type, ...)  PROTEUS_WRAPPER_(Name, return_type, PROTEUS_CALL_, __VA_ARGS__) PROTEUS_WALK_B_(Name,
-#define PROTEUS_WALK_B_VOID_(Name, return_type, ...)  PROTEUS_WRAPPER_(Name, return_type, PROTEUS_CALL_, __VA_ARGS__) PROTEUS_WALK_A_(Name,
-#define PROTEUS_WALK_A_VALUE_(Name, return_type, ...) PROTEUS_WRAPPER_(Name, return_type, PROTEUS_RETURN_, __VA_ARGS__) PROTEUS_WALK_B_(Name,
-#define PROTEUS_WALK_B_VALUE_(Name, return_type, ...) PROTEUS_WRAPPER_(Name, return_type, PROTEUS_RETURN_, __VA_ARGS__) PROTEUS_WALK_A_(Name,
+#define PROTEUS_PROBE_void()            ~, PROTEUS_CALL_ /* NOLINT(readability-identifier-naming): named after the token it matches */
+#define PROTEUS_SECOND_(a, b, ...)      b
+#define PROTEUS_STATEMENT_PICK_(...)    PROTEUS_SECOND_(__VA_ARGS__, PROTEUS_RETURN_, ~)
+#define PROTEUS_STATEMENT_(return_type) PROTEUS_STATEMENT_PICK_(PROTEUS_PROBE_##return_type())
 
 /*
 One wrapper. statement is PROTEUS_CALL_ or PROTEUS_RETURN_, and the varargs are
@@ -463,8 +455,8 @@ the function name and its pairs. The head leaves its parameter list open.
 */
 #define PROTEUS_CALL_(call)   call
 #define PROTEUS_RETURN_(call) return call
-#define PROTEUS_WRAPPER_(Name, return_type, statement, ...)                                                                                          \
-  PROTEUS_JOIN_(PROTEUS_WRAPPER_, PROTEUS_ARITY_(__VA_ARGS__))(Name, return_type, statement, __VA_ARGS__)
+#define PROTEUS_WRAPPER_(Name, return_type, ...)                                                                                                     \
+  PROTEUS_DISPATCH_(PROTEUS_WRAPPER_, PROTEUS_ARITY_(__VA_ARGS__), Name, return_type, PROTEUS_STATEMENT_(return_type), __VA_ARGS__)
 #define PROTEUS_WRAPPER_HEAD_(Name, return_type, f) static NEXUS_MAYBE_UNUSED return_type Name##_##f(const Name *proteus_table
 #define PROTEUS_WRAPPER_0_(N, r, statement, f)                                                                                                       \
   PROTEUS_WRAPPER_HEAD_(N, r, f)) {                                                                                                                  \
@@ -530,18 +522,18 @@ template<> struct ProteusReturnSize_<void> {
 /*
 The entries of one function: itself and one per parameter.
 */
-#define PROTEUS_ENTRIES_(return_type, ...) PROTEUS_JOIN_(PROTEUS_ENTRIES_, PROTEUS_ARITY_(__VA_ARGS__))
-#define PROTEUS_ENTRIES_0_                 +1U
-#define PROTEUS_ENTRIES_1_                 +2U
-#define PROTEUS_ENTRIES_2_                 +3U
-#define PROTEUS_ENTRIES_3_                 +4U
-#define PROTEUS_ENTRIES_4_                 +5U
-#define PROTEUS_ENTRIES_5_                 +6U
-#define PROTEUS_ENTRIES_6_                 +7U
-#define PROTEUS_ENTRIES_7_                 +8U
-#define PROTEUS_ENTRIES_8_                 +9U
+#define PROTEUS_ENTRIES_(Name, return_type, ...) PROTEUS_JOIN_(PROTEUS_ENTRIES_, PROTEUS_ARITY_(__VA_ARGS__))
+#define PROTEUS_ENTRIES_0_                       +1U
+#define PROTEUS_ENTRIES_1_                       +2U
+#define PROTEUS_ENTRIES_2_                       +3U
+#define PROTEUS_ENTRIES_3_                       +4U
+#define PROTEUS_ENTRIES_4_                       +5U
+#define PROTEUS_ENTRIES_5_                       +6U
+#define PROTEUS_ENTRIES_6_                       +7U
+#define PROTEUS_ENTRIES_7_                       +8U
+#define PROTEUS_ENTRIES_8_                       +9U
 
-#define PROTEUS_FUNCTION_(return_type, ...) PROTEUS_JOIN_(PROTEUS_FUNCTION_, PROTEUS_ARITY_(__VA_ARGS__))(return_type, __VA_ARGS__)
+#define PROTEUS_FUNCTION_(Name, return_type, ...) PROTEUS_DISPATCH_(PROTEUS_FUNCTION_, PROTEUS_ARITY_(__VA_ARGS__), return_type, __VA_ARGS__)
 #define PROTEUS_HEAD_(r, f, parameters)                                                                                                              \
   {PSK_FUNCTION, (parameters), PROTEUS_RETURN_SIZE_(r) + PROTEUS_TEXT_CHECK_(#r) + PROTEUS_TEXT_CHECK_(#f), 0U, #f, #r},
 #define PROTEUS_PARAMETER_(t)                             {PSK_PARAMETER, 0U, PROTEUS_TYPE_SIZE_(t) + PROTEUS_TEXT_CHECK_(#t), 0U, "", #t},
@@ -590,42 +582,43 @@ Proteus finds it by name in the image.
 */
 #define PROTEUS_RECORD_LINKAGE_ PROTEUS_PLUGIN_LINKAGE __attribute__((weak, visibility("default"), used))
 #define PROTEUS_DECLARATION_(Name, identifier_, major, minor, FUNCTIONS)                                                                             \
-  {(uint32)NEXUS_SIZEOF(proteus_interface_##Name), 0U FUNCTIONS(PROTEUS_COUNT_), PROTEUS_VERSION(major, minor, 0), identifier_}
+  {(uint32)NEXUS_SIZEOF(proteus_interface_##Name), 0U FUNCTIONS(PROTEUS_COUNT_, Name), PROTEUS_VERSION(major, minor, 0), identifier_}
 
 /*
 The function part of a schema, which PROTEUS_SCHEMAS as 0 leaves out.
 */
 #if PROTEUS_SCHEMAS
-#  define PROTEUS_FUNCTION_ENTRY_COUNT_(FUNCTIONS) FUNCTIONS(PROTEUS_ENTRIES_)
-#  define PROTEUS_FUNCTION_ENTRIES_(FUNCTIONS)     FUNCTIONS(PROTEUS_FUNCTION_)
+#  define PROTEUS_FUNCTION_ENTRY_COUNT_(Name, FUNCTIONS) FUNCTIONS(PROTEUS_ENTRIES_, Name)
+#  define PROTEUS_FUNCTION_ENTRIES_(Name, FUNCTIONS)     FUNCTIONS(PROTEUS_FUNCTION_, Name)
 #else
-#  define PROTEUS_FUNCTION_ENTRY_COUNT_(FUNCTIONS)
-#  define PROTEUS_FUNCTION_ENTRIES_(FUNCTIONS)
+#  define PROTEUS_FUNCTION_ENTRY_COUNT_(Name, FUNCTIONS)
+#  define PROTEUS_FUNCTION_ENTRIES_(Name, FUNCTIONS)
 #endif
 
-#define PROTEUS_SCHEMA_COUNT_(FUNCTIONS, TYPES) (0U PROTEUS_FUNCTION_ENTRY_COUNT_(FUNCTIONS) TYPES(PROTEUS_STRUCT_ENTRIES_, PROTEUS_OPAQUE_ENTRIES_))
+#define PROTEUS_SCHEMA_COUNT_(Name, FUNCTIONS, TYPES)                                                                                                \
+  (0U PROTEUS_FUNCTION_ENTRY_COUNT_(Name, FUNCTIONS) TYPES(PROTEUS_STRUCT_ENTRIES_, PROTEUS_OPAQUE_ENTRIES_))
 
 #define PROTEUS_RECORD_(Name, identifier_, major, minor, FUNCTIONS, TYPES)                                                                           \
-  typedef char Name##SchemaSizeCheck[(PROTEUS_SCHEMA_COUNT_(FUNCTIONS, TYPES) <= PROTEUS_INTERFACE_SCHEMA_ENTRIES_MAXIMUM) ? 1 : -1];                \
+  typedef char Name##SchemaSizeCheck[(PROTEUS_SCHEMA_COUNT_(Name, FUNCTIONS, TYPES) <= PROTEUS_INTERFACE_SCHEMA_ENTRIES_MAXIMUM) ? 1 : -1];          \
   typedef struct Name##InterfaceRecord {                                                                                                             \
     ProteusInterfaceDeclaration declaration;                                                                                                         \
-    ProteusSchemaEntry          schema[1U + PROTEUS_SCHEMA_COUNT_(FUNCTIONS, TYPES)];                                                                \
+    ProteusSchemaEntry          schema[1U + PROTEUS_SCHEMA_COUNT_(Name, FUNCTIONS, TYPES)];                                                          \
   } Name##InterfaceRecord;                                                                                                                           \
   PROTEUS_RECORD_LINKAGE_                                                                                                                            \
   const Name##InterfaceRecord proteus_interface_##Name = /* NOLINT(misc-use-internal-linkage) */                                                     \
       {PROTEUS_DECLARATION_(Name, identifier_, major, minor, FUNCTIONS),                                                                             \
-       {PROTEUS_FUNCTION_ENTRIES_(FUNCTIONS) TYPES(PROTEUS_STRUCT_, PROTEUS_OPAQUE_){PSK_END, 0U, 0U, 0U, "", ""}}};
+       {PROTEUS_FUNCTION_ENTRIES_(Name, FUNCTIONS) TYPES(PROTEUS_STRUCT_, PROTEUS_OPAQUE_){PSK_END, 0U, 0U, 0U, "", ""}}};
 
 #define PROTEUS_INTERFACE_DEFINE(Name, identifier_, major, minor, FUNCTIONS, TYPES)                                                                  \
   typedef struct Name {                                                                                                                              \
     void *context;                                                                                                                                   \
-    FUNCTIONS(PROTEUS_MEMBER_)                                                                                                                       \
+    FUNCTIONS(PROTEUS_MEMBER_, Name)                                                                                                                 \
   } Name;                                                                                                                                            \
   typedef char Name##IdentifierLengthCheck[(NEXUS_SIZEOF("" identifier_) <= PROTEUS_INTERFACE_IDENTIFIER_LENGTH_MAX + 1U) ? 1 : -1];                 \
   typedef char Name##NameLengthCheck[(NEXUS_SIZEOF(#Name) <= PROTEUS_INTERFACE_NAME_LENGTH_MAX + 1U) ? 1 : -1];                                      \
-  typedef char Name##FunctionCountCheck[((0U FUNCTIONS(PROTEUS_COUNT_)) <= PROTEUS_INTERFACE_FUNCTIONS_MAXIMUM) ? 1 : -1];                           \
-  typedef char Name##LayoutCheck[(NEXUS_SIZEOF(Name) == (1U FUNCTIONS(PROTEUS_COUNT_)) * NEXUS_SIZEOF(void *)) ? 1 : -1];                            \
-  PROTEUS_WRAPPERS_(Name, FUNCTIONS(PROTEUS_ELEMENT_))                                                                                               \
+  typedef char Name##FunctionCountCheck[((0U FUNCTIONS(PROTEUS_COUNT_, Name)) <= PROTEUS_INTERFACE_FUNCTIONS_MAXIMUM) ? 1 : -1];                     \
+  typedef char Name##LayoutCheck[(NEXUS_SIZEOF(Name) == (1U FUNCTIONS(PROTEUS_COUNT_, Name)) * NEXUS_SIZEOF(void *)) ? 1 : -1];                      \
+  FUNCTIONS(PROTEUS_WRAPPER_, Name)                                                                                                                  \
   PROTEUS_RECORD_(Name, identifier_, major, minor, FUNCTIONS, TYPES)
 /* NOLINTEND(bugprone-macro-parentheses) */
 

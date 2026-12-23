@@ -5,16 +5,16 @@
 
 /* The interfaces the replacement host publishes. */
 
-#define P_TEST_JOURNAL_FUNCTIONS(F) F(void, note, const char *, event)
+#define P_TEST_JOURNAL_FUNCTIONS(F, I) F(I, void, note, const char *, event)
 PROTEUS_INTERFACE_DEFINE(PTestJournal, "test.journal", 1, 0, P_TEST_JOURNAL_FUNCTIONS, PROTEUS_NO_TYPES)
 
 /*
 A build with P_REPLACEMENT_OTHER_SCHEMA takes another type than the host does.
 */
 #ifdef P_REPLACEMENT_OTHER_SCHEMA
-#  define P_TEST_COUNTER_FUNCTIONS(F) F(int32, build) F(int32, add, uint32, amount)
+#  define P_TEST_COUNTER_FUNCTIONS(F, I) F(I, int32, build) F(I, int32, add, uint32, amount)
 #else
-#  define P_TEST_COUNTER_FUNCTIONS(F) F(int32, build) F(int32, add, int32, amount)
+#  define P_TEST_COUNTER_FUNCTIONS(F, I) F(I, int32, build) F(I, int32, add, int32, amount)
 #endif
 PROTEUS_INTERFACE_DEFINE(PTestCounter, "test.counter", 1, 0, P_TEST_COUNTER_FUNCTIONS, PROTEUS_NO_TYPES)
 
@@ -23,16 +23,16 @@ The counter's next minor version, which only the host's binding declares. A
 build with P_REPLACEMENT_OTHER_EXTRA takes another type in the added function.
 */
 #ifdef P_REPLACEMENT_OTHER_EXTRA
-#  define P_TEST_COUNTER_WIDE_FUNCTIONS(F) F(int32, build) F(int32, add, int32, amount) F(int32, scale, uint32, factor)
+#  define P_TEST_COUNTER_WIDE_FUNCTIONS(F, I) F(I, int32, build) F(I, int32, add, int32, amount) F(I, int32, scale, uint32, factor)
 #else
-#  define P_TEST_COUNTER_WIDE_FUNCTIONS(F) F(int32, build) F(int32, add, int32, amount) F(int32, scale, int32, factor)
+#  define P_TEST_COUNTER_WIDE_FUNCTIONS(F, I) F(I, int32, build) F(I, int32, add, int32, amount) F(I, int32, scale, int32, factor)
 #endif
 PROTEUS_INTERFACE_DEFINE(PTestCounterWide, "test.counter", 1, 1, P_TEST_COUNTER_WIDE_FUNCTIONS, PROTEUS_NO_TYPES)
 
 /*
 Optional to the host, and only some builds provide it.
 */
-#define P_TEST_EXTRA_FUNCTIONS(F) F(int32, answer)
+#define P_TEST_EXTRA_FUNCTIONS(F, I) F(I, int32, answer)
 PROTEUS_INTERFACE_DEFINE(PTestExtra, "test.extra", 1, 0, P_TEST_EXTRA_FUNCTIONS, PROTEUS_NO_TYPES)
 
 /*

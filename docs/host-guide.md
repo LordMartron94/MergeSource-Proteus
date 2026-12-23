@@ -189,6 +189,34 @@ Publish one header that defines your interfaces with
 `PROTEUS_INTERFACE_DEFINE`, and have plugin authors include it. See
 `examples/contract/greeter_api.h`.
 
+### Defining an interface
+
+Write the functions as a list macro, then define the interface from it:
+
+```c
+#pragma once
+
+#include <proteus_plugin_api.h>
+
+#define METRICS_FUNCTIONS(F, I)                                                \
+  F(I, void, count, const char *, event)                                       \
+  F(I, int32, total)
+
+PROTEUS_INTERFACE_DEFINE(ExampleMetrics, "example.metrics", 1, 0, METRICS_FUNCTIONS, PROTEUS_NO_TYPES)
+```
+
+The list takes two parameters: `F`, applied once to each function, and `I`, the
+interface's name, which goes first in every entry. Proteus supplies both, so
+pass them through as they are. After `I` come the return type, the function name
+and up to 8 type, name pairs. `typedef` array and function pointer types first.
+
+`PROTEUS_INTERFACE_DEFINE` takes the table type's name, the identifier, the
+major and minor version, the list and the named types (`PROTEUS_NO_TYPES` when
+there are none), with no semicolon after it. A later minor version only appends
+functions. `proteus_plugin_api.h` says how to list structs and other named types.
+
+### Tables
+
 An interface `ExampleGreeter` is a table: a `context` pointer followed by one
 function pointer per entry, each taking the context first. Each entry also gets
 a function, `ExampleGreeter_greet(&greeter, "world")`, which is

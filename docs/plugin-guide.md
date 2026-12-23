@@ -6,8 +6,9 @@ adds state that survives replacement.
 
 ## What a plugin contains
 
-The host publishes a header with its interfaces. Include it, along with
-`<proteus_plugin_api.h>`, and write four things:
+The host publishes a header with its interfaces
+([how one is defined](host-guide.md#defining-an-interface)). Include it, along
+with `<proteus_plugin_api.h>`, and write four things:
 
 1. `PROTEUS_IMPORT_DEFINE(Name);` for each interface you use. It defines
    `Name_import`, which holds the host's functions before `load` runs.

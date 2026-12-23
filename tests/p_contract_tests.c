@@ -44,14 +44,14 @@ typedef struct PTestPair {
   int32 second;
 } PTestPair;
 
-#define P_TEST_WRAPPED_FUNCTIONS(F)                                                                                                                  \
-  F(void, reset)                                                                                                                                     \
-  F(void, put, int32, value)                                                                                                                         \
-  F(int32, get)                                                                                                                                      \
-  F(void *, self)                                                                                                                                    \
-  F(const char *, text, const char *, from)                                                                                                          \
-  F(PTestPair, pair, int32, first, int32, second)                                                                                                    \
-  F(int32, sum, int32, one, int32, two, int32, three, int32, four, int32, five, int32, six, int32, seven, int32, eight)
+#define P_TEST_WRAPPED_FUNCTIONS(F, I)                                                                                                               \
+  F(I, void, reset)                                                                                                                                  \
+  F(I, void, put, int32, value)                                                                                                                      \
+  F(I, int32, get)                                                                                                                                   \
+  F(I, void *, self)                                                                                                                                 \
+  F(I, const char *, text, const char *, from)                                                                                                       \
+  F(I, PTestPair, pair, int32, first, int32, second)                                                                                                 \
+  F(I, int32, sum, int32, one, int32, two, int32, three, int32, four, int32, five, int32, six, int32, seven, int32, eight)
 #define P_TEST_WRAPPED_TYPES(STRUCT, OPAQUE) OPAQUE(PTestPair)
 PROTEUS_INTERFACE_DEFINE(PTestWrapped, "test.wrapped", 1, 0, P_TEST_WRAPPED_FUNCTIONS, P_TEST_WRAPPED_TYPES)
 

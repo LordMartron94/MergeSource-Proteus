@@ -31,6 +31,8 @@ sees it.
   loading.
 - A table is a context pointer followed by function pointers, matched by
   position. The function generated for each entry only calls through it.
+- An interface's list passes the interface's name to every entry, so each entry
+  expands on its own, by rules the C standard fully defines.
 - A replacement ends with the old plugin working or the new one; the exception
   is an old plugin that cannot resume, which is marked failed.
 - Plugin state is never dropped silently: a successor without `load` is refused

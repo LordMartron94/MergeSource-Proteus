@@ -10,29 +10,29 @@ later header does; one built with P_CONTRACT_OLDER sees the first only.
 */
 
 #ifdef P_CONTRACT_NEWER
-#  define P_TEST_LOG_FUNCTIONS(F) F(void, write, int32, level, const char *, text) F(void, flush)
-#  define P_TEST_LOG_MINOR        1
-#  define P_TEST_GREETER_FUNCTIONS(F)                                                                                                                \
-    F(int32, greet, const char *, name)                                                                                                              \
-    F(int32, imports_get) F(void, extra, int32, one, int32, two, int32, three, int32, four, int32, five, int32, six, int32, seven, int32, eight)
+#  define P_TEST_LOG_FUNCTIONS(F, I) F(I, void, write, int32, level, const char *, text) F(I, void, flush)
+#  define P_TEST_LOG_MINOR           1
+#  define P_TEST_GREETER_FUNCTIONS(F, I)                                                                                                             \
+    F(I, int32, greet, const char *, name)                                                                                                           \
+    F(I, int32, imports_get) F(I, void, extra, int32, one, int32, two, int32, three, int32, four, int32, five, int32, six, int32, seven, int32, eight)
 #  define P_TEST_GREETER_MINOR 2
 #elif defined(P_CONTRACT_OLDER)
-#  define P_TEST_LOG_FUNCTIONS(F)     F(void, write, int32, level, const char *, text)
-#  define P_TEST_LOG_MINOR            0
-#  define P_TEST_GREETER_FUNCTIONS(F) F(int32, greet, const char *, name)
-#  define P_TEST_GREETER_MINOR        0
+#  define P_TEST_LOG_FUNCTIONS(F, I)     F(I, void, write, int32, level, const char *, text)
+#  define P_TEST_LOG_MINOR               0
+#  define P_TEST_GREETER_FUNCTIONS(F, I) F(I, int32, greet, const char *, name)
+#  define P_TEST_GREETER_MINOR           0
 #else
-#  define P_TEST_LOG_FUNCTIONS(F)     F(void, write, int32, level, const char *, text)
-#  define P_TEST_LOG_MINOR            0
-#  define P_TEST_GREETER_FUNCTIONS(F) F(int32, greet, const char *, name) F(int32, imports_get)
-#  define P_TEST_GREETER_MINOR        1
+#  define P_TEST_LOG_FUNCTIONS(F, I)     F(I, void, write, int32, level, const char *, text)
+#  define P_TEST_LOG_MINOR               0
+#  define P_TEST_GREETER_FUNCTIONS(F, I) F(I, int32, greet, const char *, name) F(I, int32, imports_get)
+#  define P_TEST_GREETER_MINOR           1
 #endif
 
 PROTEUS_INTERFACE_DEFINE(PTestLog, "test.log", 1, P_TEST_LOG_MINOR, P_TEST_LOG_FUNCTIONS, PROTEUS_NO_TYPES)
 
 PROTEUS_INTERFACE_DEFINE(PTestGreeter, "test.greeter", 1, P_TEST_GREETER_MINOR, P_TEST_GREETER_FUNCTIONS, PROTEUS_NO_TYPES)
 
-#define P_TEST_CLOCK_FUNCTIONS(F) F(uint64, now)
+#define P_TEST_CLOCK_FUNCTIONS(F, I) F(I, uint64, now)
 
 PROTEUS_INTERFACE_DEFINE(PTestClock, "test.clock", 1, 0, P_TEST_CLOCK_FUNCTIONS, PROTEUS_NO_TYPES)
 
@@ -75,27 +75,27 @@ The fields are listed in one order; their offsets come from the struct.
 #endif
 
 #ifdef P_CONTRACT_PARAMETER_TYPE
-#  define P_TEST_DRAW(F) F(void, draw, const PTestRect *, rect, int32, scale)
+#  define P_TEST_DRAW(F, I) F(I, void, draw, const PTestRect *, rect, int32, scale)
 #elif defined(P_CONTRACT_SPACING)
 /*
 Kept by hand: the same types as below, spaced differently.
 */
-#  define P_TEST_DRAW(F) F(void, draw, const PTestRect *, rect, PTestScalar, scale)
+#  define P_TEST_DRAW(F, I) F(I, void, draw, const PTestRect *, rect, PTestScalar, scale)
 #else
-#  define P_TEST_DRAW(F) F(void, draw, const PTestRect *, rect, PTestScalar, scale)
+#  define P_TEST_DRAW(F, I) F(I, void, draw, const PTestRect *, rect, PTestScalar, scale)
 #endif
 
 #ifdef P_CONTRACT_RETURN_TYPE
-#  define P_TEST_COUNT(F) F(uint32, count, PTestCanvas *, canvas)
+#  define P_TEST_COUNT(F, I) F(I, uint32, count, PTestCanvas *, canvas)
 #elif defined(P_CONTRACT_PARAMETER_COUNT)
-#  define P_TEST_COUNT(F) F(int32, count, PTestCanvas *, canvas, int32, limit)
+#  define P_TEST_COUNT(F, I) F(I, int32, count, PTestCanvas *, canvas, int32, limit)
 #elif defined(P_CONTRACT_FUNCTION_NAME)
-#  define P_TEST_COUNT(F) F(int32, total, PTestCanvas *, canvas)
+#  define P_TEST_COUNT(F, I) F(I, int32, total, PTestCanvas *, canvas)
 #else
-#  define P_TEST_COUNT(F) F(int32, count, PTestCanvas *, canvas)
+#  define P_TEST_COUNT(F, I) F(I, int32, count, PTestCanvas *, canvas)
 #endif
 
-#define P_TEST_SHAPES_FUNCTIONS(F) P_TEST_DRAW(F) P_TEST_COUNT(F)
+#define P_TEST_SHAPES_FUNCTIONS(F, I) P_TEST_DRAW(F, I) P_TEST_COUNT(F, I)
 
 #ifdef P_CONTRACT_UNLISTED_TYPE
 #  define P_TEST_SHAPES_TYPES(STRUCT, OPAQUE) STRUCT(PTestRect, P_TEST_RECT_FIELDS) OPAQUE(PTestScalar)
