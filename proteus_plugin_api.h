@@ -502,24 +502,6 @@ A constant that does not compile when the text does not fit its entry.
 #define PROTEUS_TYPE_SIZE_(type)  ((uint32)NEXUS_SIZEOF(type))
 
 /*
-sizeof(void) is not C, so a void return has its own size, zero.
-*/
-#ifdef __cplusplus
-template<class T> struct ProteusReturnSize_ {
-  static const uint32 value = (uint32)sizeof(T);
-};
-template<> struct ProteusReturnSize_<void> {
-  static const uint32 value = 0U;
-};
-#  define PROTEUS_RETURN_SIZE_(type) (ProteusReturnSize_<type>::value)
-#else
-#  define PROTEUS_RETURN_SIZE_(type)                                                                                                                 \
-    (__builtin_types_compatible_p(type, void)                                                                                                        \
-         ? 0U                                                                                                                                        \
-         : (uint32)NEXUS_SIZEOF(*__builtin_choose_expr(__builtin_types_compatible_p(type, void), (char *)0, (type *)0)))
-#endif
-
-/*
 The entries of one function: itself and one per parameter.
 */
 #define PROTEUS_ENTRIES_(Name, return_type, ...) PROTEUS_JOIN_(PROTEUS_ENTRIES_, PROTEUS_ARITY_(__VA_ARGS__))
@@ -535,7 +517,7 @@ The entries of one function: itself and one per parameter.
 
 #define PROTEUS_FUNCTION_(Name, return_type, ...) PROTEUS_DISPATCH_(PROTEUS_FUNCTION_, PROTEUS_ARITY_(__VA_ARGS__), return_type, __VA_ARGS__)
 #define PROTEUS_HEAD_(r, f, parameters)                                                                                                              \
-  {PSK_FUNCTION, (parameters), PROTEUS_RETURN_SIZE_(r) + PROTEUS_TEXT_CHECK_(#r) + PROTEUS_TEXT_CHECK_(#f), 0U, #f, #r},
+  {PSK_FUNCTION, (parameters), (uint32)NEXUS_SIZEOF_OR_ZERO(r) + PROTEUS_TEXT_CHECK_(#r) + PROTEUS_TEXT_CHECK_(#f), 0U, #f, #r},
 #define PROTEUS_PARAMETER_(t)                             {PSK_PARAMETER, 0U, PROTEUS_TYPE_SIZE_(t) + PROTEUS_TEXT_CHECK_(#t), 0U, "", #t},
 #define PROTEUS_FUNCTION_0_(r, f)                         PROTEUS_HEAD_(r, f, 0U)
 #define PROTEUS_FUNCTION_1_(r, f, t1, n1)                 PROTEUS_HEAD_(r, f, 1U) PROTEUS_PARAMETER_(t1)

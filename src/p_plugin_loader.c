@@ -83,8 +83,7 @@ struct PPlugin {
 
 /* Summary: TRUE when the root cause of a forwarded failure is a resident image. */
 static boolean p_plugin_residency_check(const NexusError *error) {
-  while (error->code == GLOBAL_NEXUS_ERROR_FORWARD && error->contained_error != NULL) {
-    error = error->contained_error;
+  for (; error->code == GLOBAL_NEXUS_ERROR_FORWARD && error->contained_error != NULL; error = error->contained_error) {
   }
 
   return error->code == GLOBAL_PROTEUS_LIBRARY_RESIDENT;
@@ -307,7 +306,11 @@ static void p_plugin_trusted_hashes_clear_internal(PPluginLoader *loader) {
 
   nexus_data_hashmap_enumerator_initialize(loader->trusted_plugin_hashes, &enumerator);
 
-  while (nexus_data_hashmap_enumerator_next(&enumerator, NULL, &value)) {
+  for (;;) {
+    if (!nexus_data_hashmap_enumerator_next(&enumerator, NULL, &value)) {
+      break;
+    }
+
     nexus_memory_bytes_copy(value, (void *)&hashes, NEXUS_SIZEOF(NexusDataList *));
     nexus_data_list_destroy(hashes);
   }
@@ -419,8 +422,8 @@ Description:
 */
 static boolean p_plugin_trusted_signer_covers(const PPluginLoader *loader, const byte public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
                                               const char *plugin_identifier) {
-  char       pattern[PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U];
-  uint_large i;
+  char        pattern[PROTEUS_PLUGIN_IDENTIFIER_LENGTH_MAX + 1U];
+  const char *dot;
 
   if (proteus_plugin_loader_trusted_signer_contains(loader, public_key, plugin_identifier)) {
     return TRUE;
@@ -428,14 +431,12 @@ static boolean p_plugin_trusted_signer_covers(const PPluginLoader *loader, const
 
   /* A namespace needs at least one character after its dot, so the pattern is
      never longer than the identifier. */
-  for (i = 0; plugin_identifier[i] != '\0' && plugin_identifier[i + 1U] != '\0'; i++) {
-    if (plugin_identifier[i] != '.') {
-      continue;
-    }
+  for (dot = nexus_strings_string_find(plugin_identifier, "."); dot != NULL && dot[1] != '\0'; dot = nexus_strings_string_find(dot + 1, ".")) {
+    uint_large length = (uint_large)(dot - plugin_identifier) + 1U;
 
-    nexus_memory_bytes_copy(plugin_identifier, pattern, i + 1U);
-    pattern[i + 1U] = '*';
-    pattern[i + 2U] = '\0';
+    nexus_memory_bytes_copy(plugin_identifier, pattern, length);
+    pattern[length]      = '*';
+    pattern[length + 1U] = '\0';
 
     if (proteus_plugin_loader_trusted_signer_contains(loader, public_key, pattern)) {
       return TRUE;
@@ -724,7 +725,7 @@ void proteus_plugin_loader_destroy(PPluginLoader *loader) {
   NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(loader->plugin_count == 0, "all plugins must be destroyed before destroying the loader");
 
-  while (loader->pending_cleanup != NULL) {
+  for (; loader->pending_cleanup != NULL;) {
     PPlugin    *plugin = loader->pending_cleanup;
     NexusError *error;
 
@@ -1225,15 +1226,16 @@ static void p_plugin_loader_table_fill(const PPluginLoader *loader, const PPlugi
 Summary: zero and forget the host tables bound to a plugin.
 */
 static void p_plugin_loader_bindings_clear(PPluginLoader *loader, const PPlugin *plugin) {
-  uint_large i = nexus_data_list_length_get(loader->bindings);
+  uint_large i;
 
-  while (i > 0U) {
-    PPluginBinding *binding = (PPluginBinding *)nexus_data_list_at(loader->bindings, --i);
+  /* Backwards, so that a removal leaves the indices still to visit in place. */
+  for (i = nexus_data_list_length_get(loader->bindings); i > 0U; i--) {
+    PPluginBinding *binding = (PPluginBinding *)nexus_data_list_at(loader->bindings, i - 1U);
 
     if (binding->plugin == plugin) {
       nexus_memory_bytes_clear(binding->table, p_plugin_table_size_get(binding->declaration.function_count));
       p_plugin_schema_destroy(&binding->schema);
-      nexus_data_list_remove(loader->bindings, i, NULL);
+      nexus_data_list_remove(loader->bindings, i - 1U, NULL);
     }
   }
 }

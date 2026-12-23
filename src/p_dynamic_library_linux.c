@@ -263,8 +263,12 @@ NexusError *p_dynamic_library_platform_initialize(const NexusPath *library_path,
       cursor     = 0;
       null_found = FALSE;
 
-      while (
-          p_dynamic_library_platform_dynamic_entry_next(&reader, &mapped_data[dynamic_offset], dynamic_size, &cursor, &dynamic_tag, &dynamic_value)) {
+      for (;;) {
+        if (!p_dynamic_library_platform_dynamic_entry_next(&reader, &mapped_data[dynamic_offset], dynamic_size, &cursor, &dynamic_tag,
+                                                           &dynamic_value)) {
+          break;
+        }
+
         if (dynamic_tag == DT_NULL) {
           null_found = TRUE;
           break;
@@ -598,8 +602,12 @@ NexusError *p_dynamic_library_platform_dependency_next(PDynamicLibraryPlatformDa
   /* --- DYNAMIC TABLE --- */
 
   /* Initialization already found the terminator, so the walk ends at it. */
-  while (p_dynamic_library_platform_dynamic_entry_next(reader, &platform_data->mapped_data[platform_data->dynamic_offset],
+  for (;;) {
+    if (!p_dynamic_library_platform_dynamic_entry_next(reader, &platform_data->mapped_data[platform_data->dynamic_offset],
                                                        platform_data->dynamic_size, &entry_offset, &tag, &value)) {
+      break;
+    }
+
     if (tag == DT_NULL) {
       break;
     }
@@ -704,8 +712,12 @@ NexusError *p_dynamic_library_platform_symbol_inspect(PDynamicLibraryPlatformDat
   /* --- DYNAMIC TABLE --- */
   cursor = 0;
 
-  while (p_dynamic_library_platform_dynamic_entry_next(reader, &platform_data->mapped_data[platform_data->dynamic_offset],
+  for (;;) {
+    if (!p_dynamic_library_platform_dynamic_entry_next(reader, &platform_data->mapped_data[platform_data->dynamic_offset],
                                                        platform_data->dynamic_size, &cursor, &tag, &value)) {
+      break;
+    }
+
     if (tag == DT_NULL) {
       dynamic_terminated = TRUE;
       break;

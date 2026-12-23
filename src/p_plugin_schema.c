@@ -22,33 +22,19 @@ static ProteusSchemaEntry p_plugin_schema_entry_get(const PPluginSchema *schema,
   return entry;
 }
 
-static const char *p_plugin_schema_blank_skip(const char *cursor) {
-  while (*cursor == ' ' || (*cursor >= '\t' && *cursor <= '\r')) {
-    cursor++;
-  }
-
-  return cursor;
-}
-
 /*
-Summary: TRUE when two spellings differ in nothing but whitespace.
+Summary: TRUE when the word names a type or qualifier that needs no listing.
 */
-static boolean p_plugin_schema_spelling_equals(const char *first, const char *second) {
-  while (TRUE) {
-    first  = p_plugin_schema_blank_skip(first);
-    second = p_plugin_schema_blank_skip(second);
+static boolean p_plugin_schema_word_scalar_check(const char *word) {
+  uint_large i;
 
-    if (*first != *second) {
-      return FALSE;
-    }
-
-    if (*first == '\0') {
+  for (i = 0; i < NEXUS_ARRAY_SIZE_ELEMENTS(p_plugin_schema_scalar_words); i++) {
+    if (nexus_strings_string_equals(word, p_plugin_schema_scalar_words[i])) {
       return TRUE;
     }
-
-    first++;
-    second++;
   }
+
+  return FALSE;
 }
 
 /*
@@ -58,12 +44,11 @@ Returns: FALSE on punctuation other than '*', which no listed type explains.
 */
 static boolean p_plugin_schema_word_next(const char **cursor, char word[PROTEUS_SCHEMA_TEXT_CAPACITY]) {
   const char *current = *cursor;
-  uint_large  length;
-  uint_large  i;
 
-  while (TRUE) {
-    current = p_plugin_schema_blank_skip(current);
-    length  = 0;
+  for (;;) {
+    uint_large length;
+
+    current = nexus_strings_string_whitespace_skip(current);
 
     if (*current == '*') {
       current++;
@@ -71,24 +56,17 @@ static boolean p_plugin_schema_word_next(const char **cursor, char word[PROTEUS_
       continue;
     }
 
-    while (*current == '_' || (*current >= 'a' && *current <= 'z') || (*current >= 'A' && *current <= 'Z') || (*current >= '0' && *current <= '9')) {
-      word[length++] = *current++;
-    }
-
+    length = nexus_strings_string_identifier_length_get(current);
+    nexus_memory_bytes_copy(current, word, length);
     word[length] = '\0';
-    *cursor      = current;
+    current += length;
+    *cursor = current;
 
     if (length == 0U) {
       return *current == '\0';
     }
 
-    for (i = 0; i < NEXUS_SIZEOF(p_plugin_schema_scalar_words) / NEXUS_SIZEOF(p_plugin_schema_scalar_words[0]); i++) {
-      if (nexus_strings_string_equals(word, p_plugin_schema_scalar_words[i])) {
-        break;
-      }
-    }
-
-    if (i == NEXUS_SIZEOF(p_plugin_schema_scalar_words) / NEXUS_SIZEOF(p_plugin_schema_scalar_words[0])) {
+    if (!p_plugin_schema_word_scalar_check(word)) {
       return TRUE;
     }
   }
@@ -205,7 +183,7 @@ boolean p_plugin_schema_read(const void *record, uint_large record_size, uint32 
     }
   }
 
-  while (index < schema.count) {
+  for (; index < schema.count;) {
     if (!p_plugin_schema_group_validate(&schema, &index, PSK_STRUCT, PSK_FIELD, PROTEUS_INTERFACE_SCHEMA_ENTRIES_MAXIMUM) &&
         !p_plugin_schema_group_validate(&schema, &index, PSK_OPAQUE, PSK_END, 0U)) {
       return FALSE;
@@ -246,7 +224,7 @@ Summary: TRUE when two entries of one kind say the same.
 */
 static boolean p_plugin_schema_entry_equals(const ProteusSchemaEntry *first, const ProteusSchemaEntry *second) {
   return first->kind == second->kind && first->count == second->count && first->size == second->size && first->offset == second->offset &&
-         nexus_strings_string_equals(first->name, second->name) && p_plugin_schema_spelling_equals(first->spelling, second->spelling);
+         nexus_strings_string_equals(first->name, second->name) && nexus_strings_string_equals_ignoring_whitespace(first->spelling, second->spelling);
 }
 
 /*

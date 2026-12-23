@@ -5,19 +5,9 @@
 #include "./p_internal.h"
 
 boolean p_plugin_contract_string_validate(const char *string, uint_large capacity) {
-  uint_large i;
+  uint_large length = nexus_strings_string_length_get_bounded(string, capacity);
 
-  if (capacity == 0 || string[0] == '\0') {
-    return FALSE;
-  }
-
-  for (i = 0; i < capacity; i++) {
-    if (string[i] == '\0') {
-      return TRUE;
-    }
-  }
-
-  return FALSE;
+  return length > 0U && length < capacity;
 }
 
 /*

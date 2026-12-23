@@ -646,7 +646,7 @@ static void p_contract_image_damage(PContractImage *image, PContractRegion regio
 
   nexus_memory_bytes_copy(image->bytes, image->mutated, image->size);
 
-  while (writes-- > 0U) {
+  for (; writes > 0U; writes--) {
     uint_large at     = nexus_random_splitmix64_next(state) % image->sizes[region];
     byte      *target = image->mutated + image->offsets[region] + at;
 
