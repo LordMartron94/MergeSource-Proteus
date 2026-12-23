@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
 
     if (greeter_host_check(proteus_plugin_loader_plugin_load(loader, &path, &plugin))) {
       if (greeter_host_check(PROTEUS_BIND(loader, plugin, ExampleGreeter, &greeter))) {
-        greeter.greet(greeter.context, "world");
+        ExampleGreeter_greet(&greeter, "world");
         result = 0;
       }
 

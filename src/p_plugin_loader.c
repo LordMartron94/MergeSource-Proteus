@@ -1637,8 +1637,7 @@ static NexusError *p_plugin_loader_plugin_open(PPluginLoader *loader, const Nexu
 
   plugin->lifecycle = *descriptor.lifecycle;
 
-  if (plugin->lifecycle.load == NULL || plugin->lifecycle.unload == NULL ||
-      (plugin->lifecycle.suspend == NULL) != (plugin->lifecycle.resume == NULL)) {
+  if ((plugin->lifecycle.suspend == NULL) != (plugin->lifecycle.resume == NULL)) {
     error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "plugin '%s' has incomplete lifecycle callbacks",
                                         plugin->metadata.plugin_identifier);
 
@@ -1686,7 +1685,11 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
 
   /* --- INITIALIZE PLUGIN --- */
 
-  error = plugin->lifecycle.load(NULL, &plugin->user_data);
+  error = NEXUS_PROGRAM_ERROR_SUCCESS();
+
+  if (plugin->lifecycle.load != NULL) {
+    error = plugin->lifecycle.load(NULL, &plugin->user_data);
+  }
 
   if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     error = p_plugin_callback_error_create(loader, plugin, error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "initialization");
@@ -1765,6 +1768,10 @@ NexusError *proteus_plugin_loader_plugin_replace(PPluginLoader *loader, PPlugin 
   if (carried != NULL && state.data == NULL && state.size != 0U) {
     error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_REPLACEMENT_REFUSED, "plugin '%s' suspended with a state size but no data",
                                         plugin->metadata.plugin_identifier);
+  } else if (carried != NULL && state.size != 0U && successor->lifecycle.load == NULL) {
+    error =
+        NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_REPLACEMENT_REFUSED,
+                                    "plugin '%s' suspended with state, and its successor has no load to take it", plugin->metadata.plugin_identifier);
   } else {
     /* The copy is the host's, so it survives whatever happens to the old image. */
     if (carried != NULL && state.size != 0U) {
@@ -1773,7 +1780,11 @@ NexusError *proteus_plugin_loader_plugin_replace(PPluginLoader *loader, PPlugin 
       state.data = state_copy;
     }
 
-    error = successor->lifecycle.load(carried, &successor->user_data);
+    error = NEXUS_PROGRAM_ERROR_SUCCESS();
+
+    if (successor->lifecycle.load != NULL) {
+      error = successor->lifecycle.load(carried, &successor->user_data);
+    }
 
     if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       error = p_plugin_callback_error_create(loader, successor, error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "initialization");
@@ -1829,7 +1840,11 @@ NexusError *proteus_plugin_loader_plugin_replace(PPluginLoader *loader, PPlugin 
 
   /* --- RETIRE THE OLD PLUGIN --- */
 
-  error = retired->lifecycle.unload(retired->user_data);
+  error = NEXUS_PROGRAM_ERROR_SUCCESS();
+
+  if (retired->lifecycle.unload != NULL) {
+    error = retired->lifecycle.unload(retired->user_data);
+  }
 
   if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     /* The successor is in service, so the replacement stands. The old plugin may
@@ -1860,7 +1875,11 @@ static NexusError *p_plugin_loader_plugin_deinitialize(PPluginLoader *loader, PP
   /* --- DEINITIALIZE PLUGIN --- */
 
   if (plugin->plugin_initialized) {
-    error = plugin->lifecycle.unload(plugin->user_data);
+    error = NEXUS_PROGRAM_ERROR_SUCCESS();
+
+    if (plugin->lifecycle.unload != NULL) {
+      error = plugin->lifecycle.unload(plugin->user_data);
+    }
 
     if (error == NULL || error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       echo_error(loader->runtime->log_context, "plugin '%s' failed deinitialization", plugin->metadata.plugin_identifier);

@@ -193,9 +193,9 @@ typedef struct ProteusState {
 /*
 Summary: ProteusPluginLoadFn and its siblings, a plugin's lifecycle callbacks.
 Description:
-  Every callback returns NEXUS_PROGRAM_ERROR_SUCCESS() or a Nexus error; NULL
-  counts as a failure. load gets a NULL state on a first load, and when the
-  plugin it replaces has no suspend. suspend releases what the successor needs
+  Every callback returns NEXUS_PROGRAM_ERROR_SUCCESS() or a Nexus error;
+  returning NULL counts as a failure. load gets a NULL state on a first load, and
+  when the plugin it replaces has no suspend. suspend releases what the successor needs
   to claim; returning an error means the plugin is still running. resume takes
   it back. unload must accept a suspended instance.
 Ownership:
@@ -208,8 +208,13 @@ typedef NexusError *ProteusPluginSuspendFn(void *user_data, ProteusState *out_st
 typedef NexusError *ProteusPluginResumeFn(void *user_data);
 
 /*
-Summary: ProteusPluginLifecycle, a plugin's callbacks. load and unload are
-  required; suspend and resume are both set or both NULL.
+Summary: ProteusPluginLifecycle, a plugin's callbacks. load and unload may be
+  NULL; suspend and resume are both set or both NULL.
+Description:
+  Without load a plugin loads successfully and its user_data is NULL. Without
+  unload nothing is called before the image is unloaded. A plugin without load
+  cannot take over state: replacing a plugin that suspends with a state size
+  above zero by one is refused, and the old plugin resumes.
 */
 typedef struct ProteusPluginLifecycle {
   ProteusPluginLoadFn    *load;
@@ -301,9 +306,21 @@ Description:
       void (*write)(void *context, int32 level, const char *text);
     } AppLog;
 
-  called as log.write(log.context, 1, "x"), and proteus_interface_AppLog, the flat
-  record of identifier, version, function count and schema that Proteus compares
-  before any plugin code runs. A later minor version only appends functions.
+  one function per entry, named after the interface and the entry,
+
+    AppLog_write(const AppLog *table, int32 level, const char *text)
+
+  and proteus_interface_AppLog, the flat record of identifier, version, function
+  count and schema that Proteus compares before any plugin code runs. A later
+  minor version only appends functions.
+
+  AppLog_write(&log, 1, "x") is log.write(log.context, 1, "x") and returns what
+  that returns. It checks nothing: a function the other side lacks is NULL in the
+  table, so test log.write != NULL before calling it.
+
+  These names must be free. Proteus's own are Name_import and Name_export, so no
+  function may be named import or export. Write a void return as void itself, not
+  as a typedef of it, and no parameter may be named proteus_table.
 
   The last argument lists the types of the interface that are not scalars. A struct
   whose layout is to be compared gets its own list of fields, each naming the
@@ -409,6 +426,82 @@ The number of type, name pairs behind a function name; a lone one does not compi
 #define PROTEUS_MEMBER_8_(r, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6, t7, n7, t8, n8)                                                      \
   r (*f)(void *context, t1 n1, t2 n2, t3 n3, t4 n4, t5 n5, t6 n6, t7 n7, t8 n8);
 #define PROTEUS_COUNT_(...) +1U
+
+/*
+The wrapper functions. Each needs the interface's name, which a list macro cannot
+pass to its entries. So each entry is first rewritten to "return type, function,
+pairs)", and two macros that call each other then read one entry at a time: each
+leaves its successor's call open, holding the name, for the next entry to close.
+Two are needed because a macro does not expand inside itself.
+*/
+#define PROTEUS_ELEMENT_(return_type, ...) return_type, __VA_ARGS__)
+#define PROTEUS_WRAPPERS_(Name, ...) PROTEUS_WALK_A_(Name, __VA_ARGS__ PROTEUS_END_, ~)
+
+/*
+An entry is the end, one returning void, or one returning a value. The probe
+expands only when the whole return type is the token it is named after, so
+void * is a value.
+*/
+#define PROTEUS_PROBE_void()         ~, VOID_ /* NOLINT(readability-identifier-naming): named after the token it matches */
+#define PROTEUS_PROBE_PROTEUS_END_() ~, END_
+#define PROTEUS_SECOND_(a, b, ...)   b
+#define PROTEUS_KIND_PICK_(...)      PROTEUS_SECOND_(__VA_ARGS__, VALUE_, ~)
+#define PROTEUS_KIND_(return_type)   PROTEUS_KIND_PICK_(PROTEUS_PROBE_##return_type())
+
+#define PROTEUS_WALK_A_(Name, return_type, ...) PROTEUS_JOIN_(PROTEUS_WALK_A_, PROTEUS_KIND_(return_type))(Name, return_type, __VA_ARGS__)
+#define PROTEUS_WALK_B_(Name, return_type, ...) PROTEUS_JOIN_(PROTEUS_WALK_B_, PROTEUS_KIND_(return_type))(Name, return_type, __VA_ARGS__)
+#define PROTEUS_WALK_A_END_(Name, return_type, ...)
+#define PROTEUS_WALK_B_END_(Name, return_type, ...)
+#define PROTEUS_WALK_A_VOID_(Name, return_type, ...)  PROTEUS_WRAPPER_(Name, return_type, PROTEUS_CALL_, __VA_ARGS__) PROTEUS_WALK_B_(Name,
+#define PROTEUS_WALK_B_VOID_(Name, return_type, ...)  PROTEUS_WRAPPER_(Name, return_type, PROTEUS_CALL_, __VA_ARGS__) PROTEUS_WALK_A_(Name,
+#define PROTEUS_WALK_A_VALUE_(Name, return_type, ...) PROTEUS_WRAPPER_(Name, return_type, PROTEUS_RETURN_, __VA_ARGS__) PROTEUS_WALK_B_(Name,
+#define PROTEUS_WALK_B_VALUE_(Name, return_type, ...) PROTEUS_WRAPPER_(Name, return_type, PROTEUS_RETURN_, __VA_ARGS__) PROTEUS_WALK_A_(Name,
+
+/*
+One wrapper. statement is PROTEUS_CALL_ or PROTEUS_RETURN_, and the varargs are
+the function name and its pairs. The head leaves its parameter list open.
+*/
+#define PROTEUS_CALL_(call)   call
+#define PROTEUS_RETURN_(call) return call
+#define PROTEUS_WRAPPER_(Name, return_type, statement, ...)                                                                                          \
+  PROTEUS_JOIN_(PROTEUS_WRAPPER_, PROTEUS_ARITY_(__VA_ARGS__))(Name, return_type, statement, __VA_ARGS__)
+#define PROTEUS_WRAPPER_HEAD_(Name, return_type, f) static NEXUS_MAYBE_UNUSED return_type Name##_##f(const Name *proteus_table
+#define PROTEUS_WRAPPER_0_(N, r, statement, f)                                                                                                       \
+  PROTEUS_WRAPPER_HEAD_(N, r, f)) {                                                                                                                  \
+    statement(proteus_table->f(proteus_table->context));                                                                                             \
+  }
+#define PROTEUS_WRAPPER_1_(N, r, statement, f, t1, n1)                                                                                               \
+  PROTEUS_WRAPPER_HEAD_(N, r, f), t1 n1) {                                                                                                           \
+    statement(proteus_table->f(proteus_table->context, n1));                                                                                         \
+  }
+#define PROTEUS_WRAPPER_2_(N, r, statement, f, t1, n1, t2, n2)                                                                                       \
+  PROTEUS_WRAPPER_HEAD_(N, r, f), t1 n1, t2 n2) {                                                                                                    \
+    statement(proteus_table->f(proteus_table->context, n1, n2));                                                                                     \
+  }
+#define PROTEUS_WRAPPER_3_(N, r, statement, f, t1, n1, t2, n2, t3, n3)                                                                               \
+  PROTEUS_WRAPPER_HEAD_(N, r, f), t1 n1, t2 n2, t3 n3) {                                                                                             \
+    statement(proteus_table->f(proteus_table->context, n1, n2, n3));                                                                                 \
+  }
+#define PROTEUS_WRAPPER_4_(N, r, statement, f, t1, n1, t2, n2, t3, n3, t4, n4)                                                                       \
+  PROTEUS_WRAPPER_HEAD_(N, r, f), t1 n1, t2 n2, t3 n3, t4 n4) {                                                                                      \
+    statement(proteus_table->f(proteus_table->context, n1, n2, n3, n4));                                                                             \
+  }
+#define PROTEUS_WRAPPER_5_(N, r, statement, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5)                                                               \
+  PROTEUS_WRAPPER_HEAD_(N, r, f), t1 n1, t2 n2, t3 n3, t4 n4, t5 n5) {                                                                               \
+    statement(proteus_table->f(proteus_table->context, n1, n2, n3, n4, n5));                                                                         \
+  }
+#define PROTEUS_WRAPPER_6_(N, r, statement, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6)                                                       \
+  PROTEUS_WRAPPER_HEAD_(N, r, f), t1 n1, t2 n2, t3 n3, t4 n4, t5 n5, t6 n6) {                                                                        \
+    statement(proteus_table->f(proteus_table->context, n1, n2, n3, n4, n5, n6));                                                                     \
+  }
+#define PROTEUS_WRAPPER_7_(N, r, statement, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6, t7, n7)                                               \
+  PROTEUS_WRAPPER_HEAD_(N, r, f), t1 n1, t2 n2, t3 n3, t4 n4, t5 n5, t6 n6, t7 n7) {                                                                 \
+    statement(proteus_table->f(proteus_table->context, n1, n2, n3, n4, n5, n6, n7));                                                                 \
+  }
+#define PROTEUS_WRAPPER_8_(N, r, statement, f, t1, n1, t2, n2, t3, n3, t4, n4, t5, n5, t6, n6, t7, n7, t8, n8)                                       \
+  PROTEUS_WRAPPER_HEAD_(N, r, f), t1 n1, t2 n2, t3 n3, t4 n4, t5 n5, t6 n6, t7 n7, t8 n8) {                                                          \
+    statement(proteus_table->f(proteus_table->context, n1, n2, n3, n4, n5, n6, n7, n8));                                                             \
+  }
 
 /*
 A constant that does not compile when the text does not fit its entry.
@@ -532,6 +625,7 @@ The function part of a schema, which PROTEUS_SCHEMAS as 0 leaves out.
   typedef char Name##NameLengthCheck[(NEXUS_SIZEOF(#Name) <= PROTEUS_INTERFACE_NAME_LENGTH_MAX + 1U) ? 1 : -1];                                      \
   typedef char Name##FunctionCountCheck[((0U FUNCTIONS(PROTEUS_COUNT_)) <= PROTEUS_INTERFACE_FUNCTIONS_MAXIMUM) ? 1 : -1];                           \
   typedef char Name##LayoutCheck[(NEXUS_SIZEOF(Name) == (1U FUNCTIONS(PROTEUS_COUNT_)) * NEXUS_SIZEOF(void *)) ? 1 : -1];                            \
+  PROTEUS_WRAPPERS_(Name, FUNCTIONS(PROTEUS_ELEMENT_))                                                                                               \
   PROTEUS_RECORD_(Name, identifier_, major, minor, FUNCTIONS, TYPES)
 /* NOLINTEND(bugprone-macro-parentheses) */
 
@@ -556,7 +650,8 @@ Description:
 
   For each required interface it defines the variable AppLog_import, which Proteus
   fills before load. Functions the host does not have are NULL, and everything is
-  NULL for an absent optional interface.
+  NULL for an absent optional interface. Call them as
+  AppLog_write(&AppLog_import, 1, "x").
 
     PROTEUS_IMPORT_DEFINE(AppLog);
 

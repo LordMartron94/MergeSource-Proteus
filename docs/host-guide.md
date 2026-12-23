@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
 
     if (host_check(proteus_plugin_loader_plugin_load(loader, &path, &plugin))) {
       if (host_check(PROTEUS_BIND(loader, plugin, ExampleGreeter, &greeter))) {
-        greeter.greet(greeter.context, "world");
+        ExampleGreeter_greet(&greeter, "world");
         result = 0;
       }
 
@@ -112,7 +112,7 @@ Link it with `Proteus::Proteus`.
    `PROTEUS_REQUIRE` for what you expect.
 4. `proteus_plugin_loader_plugin_load`, then `PROTEUS_BIND` for each interface
    you want to call.
-5. Call through the table: `greeter.greet(greeter.context, "world")`.
+5. Call the bound table: `ExampleGreeter_greet(&greeter, "world")`.
 6. `proteus_plugin_loader_plugin_destroy` for every plugin, then
    `proteus_plugin_loader_destroy`, `proteus_runtime_destroy`,
    `echo_runtime_close` and `echo_runtime_destroy`, in that order.
@@ -189,6 +189,12 @@ Publish one header that defines your interfaces with
 `PROTEUS_INTERFACE_DEFINE`, and have plugin authors include it. See
 `examples/contract/greeter_api.h`.
 
+An interface `ExampleGreeter` is a table: a `context` pointer followed by one
+function pointer per entry, each taking the context first. Each entry also gets
+a function, `ExampleGreeter_greet(&greeter, "world")`, which is
+`greeter.greet(greeter.context, "world")` and returns what that returns. It
+checks nothing.
+
 - `PROTEUS_PROVIDE` copies your table. The `context` in it is what your
   functions receive.
 - `PROTEUS_REQUIRE` with a `NULL` constraint accepts versions compatible with
@@ -208,12 +214,12 @@ PROTEUS_REQUIRE(loader, ExampleGreeter, &range, PROTEUS_REQUIRED);
 ```
 
 To test for an optional interface, or a function of a later version, compare the
-function itself. An absent interface is zero throughout, and `context` may be
-`NULL` in one that is present:
+function in the table before calling it. An absent interface is zero throughout,
+and `context` may be `NULL` in one that is present:
 
 ```c
 if (metrics.count != NULL) {
-  metrics.count(metrics.context, "greet");
+  ExampleMetrics_count(&metrics, "greet");
 }
 ```
 
@@ -286,10 +292,12 @@ returns. Proteus does not track calls.
 
 The new file is admitted and checked like a load, and must have the same plugin
 identifier. It must also match the schema of every table bound to the old
-plugin, which may be of a later minor version than you require. Unless `allow_downgrade` is set, its version may not be lower. Then
-the old plugin suspends (if it has `suspend`), the new one loads from a copy of
-its state, the bound tables are rewritten and the old one unloads. The plugin
-handle stays the same.
+plugin, which may be of a later minor version than you require. Unless
+`allow_downgrade` is set, its version may not be lower. Then the old plugin
+suspends (if it has `suspend`), the new one loads from a copy of its state, the
+bound tables are rewritten and the old one unloads. The plugin handle stays the
+same. A new plugin without `load` cannot take state, so it is refused with
+`REPLACEMENT_REFUSED` when the old one suspends with any.
 
 If anything fails, the old plugin keeps running with its tables unchanged,
 with one exception: when the old plugin cannot resume, the call returns
@@ -300,7 +308,7 @@ it.
 
 `plugin_destroy` unloads and releases. `plugin_unload` only unloads; the handle
 is then good for destroy and for reading metadata. Both run the plugin's
-`unload` callback, and if that fails the plugin stays loaded.
+`unload` callback if it has one, and if that fails the plugin stays loaded.
 
 A native library can refuse to leave the process, for example one linked with
 `-z nodelete`. `plugin_destroy` still succeeds and the loader keeps the image

@@ -14,7 +14,7 @@ static void greeter_greet(void *context, const char *name) {
   (void)context;
   (void)stbsp_snprintf(line, (int)NEXUS_SIZEOF(line), "Hello, %s!", name);
 
-  ExampleLog_import.write(ExampleLog_import.context, line);
+  ExampleLog_write(&ExampleLog_import, line);
 }
 
 /*
@@ -26,7 +26,7 @@ static NexusError *greeter_load(const ProteusState *state, void **out_user_data)
   (void)state;
 
   *out_user_data = NULL;
-  ExampleLog_import.write(ExampleLog_import.context, "greeter loaded");
+  ExampleLog_write(&ExampleLog_import, "greeter loaded");
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
@@ -34,7 +34,7 @@ static NexusError *greeter_load(const ProteusState *state, void **out_user_data)
 static NexusError *greeter_unload(void *user_data) {
   (void)user_data;
 
-  ExampleLog_import.write(ExampleLog_import.context, "greeter unloaded");
+  ExampleLog_write(&ExampleLog_import, "greeter unloaded");
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }

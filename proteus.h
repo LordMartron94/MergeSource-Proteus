@@ -682,7 +682,8 @@ Description:
   The successor is admitted and checked as a load is, while the old plugin runs.
   A plugin with suspend then suspends; the successor loads from a copy of its
   state, takes over the bound tables, and the old plugin unloads. A successor
-  that fails to load leaves the old plugin to resume.
+  that fails to load, or has no load for a state of size above zero, leaves the
+  old plugin to resume.
 Params:
   loader  borrowed; owner of the plugin
   plugin  borrowed; loaded. The handle stays valid and answers for the successor.
@@ -700,7 +701,8 @@ Errors:
     a load's own refusals
     SCHEMA_MISMATCH, MISSING_SCHEMA
                          also the successor failing the schema of a bound table
-    REPLACEMENT_REFUSED  another plugin identifier, or suspend failed
+    REPLACEMENT_REFUSED  another plugin identifier, suspend failed, or state
+                         that the successor has no load to take
     REJECTED_VERSION     also an older version without allow_downgrade
     LOAD_FAILURE         also the successor's load failing, which is how a state
                          version it does not know is refused

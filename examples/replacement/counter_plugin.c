@@ -56,12 +56,6 @@ static NexusError *counter_load(const ProteusState *state, void **out_user_data)
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
-static NexusError *counter_unload(void *user_data) {
-  (void)user_data;
-
-  return NEXUS_PROGRAM_ERROR_SUCCESS();
-}
-
 static NexusError *counter_suspend(void *user_data, ProteusState *out_state) {
   (void)user_data;
 
@@ -80,7 +74,10 @@ static NexusError *counter_resume(void *user_data) {
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
-static const ProteusPluginLifecycle counter_lifecycle = {counter_load, counter_unload, counter_suspend, counter_resume};
+/*
+The unload callback is NULL: the counter has nothing to stop or release.
+*/
+static const ProteusPluginLifecycle counter_lifecycle = {counter_load, NULL, counter_suspend, counter_resume};
 
 #define COUNTER_PROVIDES(P) P(ExampleCounter)
 

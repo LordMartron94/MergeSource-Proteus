@@ -30,9 +30,11 @@ sees it.
 - Declarations are flat data without pointers, so they can be read without
   loading.
 - A table is a context pointer followed by function pointers, matched by
-  position.
+  position. The function generated for each entry only calls through it.
 - A replacement ends with the old plugin working or the new one; the exception
   is an old plugin that cannot resume, which is marked failed.
+- Plugin state is never dropped silently: a successor without `load` is refused
+  when the old plugin suspends with any.
 - Misuse by the host asserts in Debug builds and is unchecked in Release. A bad
   plugin file is refused with an error in both.
 

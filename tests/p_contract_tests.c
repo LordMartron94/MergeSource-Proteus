@@ -36,6 +36,86 @@ static void p_contract_write(void *context, int32 level, const char *text) {
   nexus_memory_bytes_copy(text, host->last, nexus_strings_string_length_get(text));
 }
 
+/*
+One entry of each shape a wrapper has to handle.
+*/
+typedef struct PTestPair {
+  int32 first;
+  int32 second;
+} PTestPair;
+
+#define P_TEST_WRAPPED_FUNCTIONS(F)                                                                                                                  \
+  F(void, reset)                                                                                                                                     \
+  F(void, put, int32, value)                                                                                                                         \
+  F(int32, get)                                                                                                                                      \
+  F(void *, self)                                                                                                                                    \
+  F(const char *, text, const char *, from)                                                                                                          \
+  F(PTestPair, pair, int32, first, int32, second)                                                                                                    \
+  F(int32, sum, int32, one, int32, two, int32, three, int32, four, int32, five, int32, six, int32, seven, int32, eight)
+#define P_TEST_WRAPPED_TYPES(STRUCT, OPAQUE) OPAQUE(PTestPair)
+PROTEUS_INTERFACE_DEFINE(PTestWrapped, "test.wrapped", 1, 0, P_TEST_WRAPPED_FUNCTIONS, P_TEST_WRAPPED_TYPES)
+
+static void p_wrapped_reset(void *context) {
+  *(int32 *)context = 0;
+}
+
+static void p_wrapped_put(void *context, int32 value) {
+  *(int32 *)context = value;
+}
+
+static int32 p_wrapped_get(void *context) {
+  return *(const int32 *)context;
+}
+
+static void *p_wrapped_self(void *context) {
+  return context;
+}
+
+static const char *p_wrapped_text(void *context, const char *from) {
+  (void)context;
+
+  return from + 1;
+}
+
+static PTestPair p_wrapped_pair(void *context, int32 first, int32 second) {
+  PTestPair pair;
+
+  (void)context;
+  pair.first  = first;
+  pair.second = second;
+
+  return pair;
+}
+
+static int32 p_wrapped_sum(void *context, int32 one, int32 two, int32 three, int32 four, int32 five, int32 six, int32 seven, int32 eight) {
+  int32 weighted = one + (2 * two) + (3 * three) + (4 * four) + (5 * five) + (6 * six) + (7 * seven) + (8 * eight);
+
+  return *(const int32 *)context + weighted;
+}
+
+/*
+Each wrapper passes the table's context and its arguments, in order, and hands
+back the result.
+*/
+static void p_contract_wrappers(void) {
+  int32        value = 7;
+  PTestWrapped table = {NULL, p_wrapped_reset, p_wrapped_put, p_wrapped_get, p_wrapped_self, p_wrapped_text, p_wrapped_pair, p_wrapped_sum};
+  const char  *word  = "word";
+  PTestPair    pair;
+
+  table.context = &value;
+
+  PTestWrapped_reset(&table);
+  P_CONTRACT_CHECK(value == 0);
+  PTestWrapped_put(&table, 3);
+  P_CONTRACT_CHECK(PTestWrapped_get(&table) == 3);
+  P_CONTRACT_CHECK(PTestWrapped_self(&table) == &value);
+  P_CONTRACT_CHECK(PTestWrapped_text(&table, word) == word + 1);
+  pair = PTestWrapped_pair(&table, 4, 5);
+  P_CONTRACT_CHECK(pair.first == 4 && pair.second == 5);
+  P_CONTRACT_CHECK(PTestWrapped_sum(&table, 1, 1, 1, 1, 1, 1, 1, 1) == 39);
+}
+
 static void p_contract_call_each_other(ProteusRuntime *runtime) {
   PContractHost  host = {0};
   PTestLog       log  = {NULL, p_contract_write};
@@ -677,6 +757,7 @@ int main(void) {
   p_test_error_check(echo_runtime_start(echo));
   runtime = proteus_runtime_create(echo, NULL);
 
+  p_contract_wrappers();
   p_contract_call_each_other(runtime);
   p_contract_refusals(runtime);
   p_contract_optional(runtime);

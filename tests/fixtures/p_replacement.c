@@ -97,16 +97,17 @@ PROTEUS_EXPORT_DEFINE(PTestExtra) = {NULL, p_replacement_answer};
 #  define P_REPLACEMENT_EXTRA_PROVIDES(P)
 #endif
 
+#ifndef P_REPLACEMENT_NO_LOAD
 static NexusError *p_replacement_load(const ProteusState *state, void **out_user_data) {
   P_REPLACEMENT_NOTE("load");
 
-#ifdef P_REPLACEMENT_FAIL_LOAD
+#  ifdef P_REPLACEMENT_FAIL_LOAD
   return PROTEUS_PLUGIN_FAILURE("cannot start");
-#endif
+#  endif
 
-#ifdef P_REPLACEMENT_STATELESS
+#  ifdef P_REPLACEMENT_STATELESS
   NEXUS_PROGRAM_ASSERT(state == NULL, "a plugin that cannot suspend has no state to pass on");
-#endif
+#  endif
 
   if (state != NULL) {
     if (state->version != P_REPLACEMENT_STATE_VERSION) {
@@ -122,19 +123,33 @@ static NexusError *p_replacement_load(const ProteusState *state, void **out_user
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
+#  define P_REPLACEMENT_LOAD p_replacement_load
+#else
+#  define P_REPLACEMENT_LOAD NULL
+#endif
+
+#ifndef P_REPLACEMENT_NO_UNLOAD
 static NexusError *p_replacement_unload(void *user_data) {
   (void)user_data;
   P_REPLACEMENT_NOTE("unload");
 
-#ifdef P_REPLACEMENT_FAIL_UNLOAD
+#  ifdef P_REPLACEMENT_NO_LOAD
+  NEXUS_PROGRAM_ASSERT(user_data == NULL, "without load there is no user_data");
+#  endif
+
+#  ifdef P_REPLACEMENT_FAIL_UNLOAD
   return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_UNLOAD_FAILURE, "still busy");
-#else
+#  else
   return NEXUS_PROGRAM_ERROR_SUCCESS();
-#endif
+#  endif
 }
+#  define P_REPLACEMENT_UNLOAD p_replacement_unload
+#else
+#  define P_REPLACEMENT_UNLOAD NULL
+#endif
 
 #ifdef P_REPLACEMENT_STATELESS
-static const ProteusPluginLifecycle p_replacement_lifecycle = {p_replacement_load, p_replacement_unload, NULL, NULL};
+static const ProteusPluginLifecycle p_replacement_lifecycle = {P_REPLACEMENT_LOAD, P_REPLACEMENT_UNLOAD, NULL, NULL};
 #else
 static NexusError *p_replacement_suspend(void *user_data, ProteusState *out_state) {
   (void)user_data;
@@ -143,6 +158,10 @@ static NexusError *p_replacement_suspend(void *user_data, ProteusState *out_stat
   out_state->data    = (const byte *)&p_replacement_count;
   out_state->size    = NEXUS_SIZEOF(p_replacement_count);
   out_state->version = P_REPLACEMENT_STATE_VERSION;
+
+#  ifdef P_REPLACEMENT_EMPTY_STATE
+  out_state->size = 0U;
+#  endif
 
 #  ifdef P_REPLACEMENT_BAD_STATE
   out_state->data = NULL;
@@ -166,7 +185,7 @@ static NexusError *p_replacement_resume(void *user_data) {
 #  endif
 }
 
-static const ProteusPluginLifecycle p_replacement_lifecycle = {p_replacement_load, p_replacement_unload, p_replacement_suspend, p_replacement_resume};
+static const ProteusPluginLifecycle p_replacement_lifecycle = {P_REPLACEMENT_LOAD, P_REPLACEMENT_UNLOAD, p_replacement_suspend, p_replacement_resume};
 #endif
 
 /*

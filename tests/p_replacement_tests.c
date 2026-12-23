@@ -284,6 +284,47 @@ static void p_replacement_failed_unload(ProteusRuntime *runtime) {
   P_REPLACEMENT_CHECK(p_replacement_unmapped == unmapped + 2U);
 }
 
+/*
+load and unload may be NULL: there is then nothing to call.
+*/
+static void p_replacement_without_load_and_unload(ProteusRuntime *runtime) {
+  PReplacementHost host;
+  uint32           unmapped = p_replacement_unmapped;
+
+  p_replacement_host_start(runtime, &host, P_REPLACEMENT_BARE_PATH);
+  P_REPLACEMENT_CHECK(PTestCounter_add(&host.counter, 5) == 5);
+
+  p_replacement_host_stop(&host);
+  P_REPLACEMENT_CHECK(host.length == 0U);
+  P_REPLACEMENT_CHECK(p_replacement_unmapped == unmapped + 1U);
+}
+
+/*
+A successor without load cannot take state, so none may be dropped silently.
+*/
+static void p_replacement_successor_without_load(ProteusRuntime *runtime) {
+  PReplacementHost host;
+
+  p_replacement_host_start(runtime, &host, P_REPLACEMENT_STATEFUL_1_PATH);
+  P_REPLACEMENT_CHECK(PTestCounter_add(&host.counter, 5) == 5);
+  p_replacement_refusal_check(&host, P_REPLACEMENT_NO_LOAD_PATH, GLOBAL_PROTEUS_LIBRARY_REPLACEMENT_REFUSED, "suspend1 resume1 ");
+  p_replacement_host_stop(&host);
+
+  /* Empty state leaves nothing to drop. */
+  p_replacement_host_start(runtime, &host, P_REPLACEMENT_EMPTY_STATE_PATH);
+  p_test_error_check(p_replacement_replace(&host, P_REPLACEMENT_NO_LOAD_PATH));
+  P_REPLACEMENT_CHECK(PTestCounter_build(&host.counter) == 2);
+  P_REPLACEMENT_CHECK(nexus_strings_string_equals(host.journal, "suspend1 unload1 "));
+  p_replacement_host_stop(&host);
+  P_REPLACEMENT_CHECK(nexus_strings_string_equals(host.journal, "suspend1 unload1 unload2 "));
+
+  /* Neither does an old plugin that cannot suspend, here one without unload. */
+  p_replacement_host_start(runtime, &host, P_REPLACEMENT_BARE_PATH);
+  p_test_error_check(p_replacement_replace(&host, P_REPLACEMENT_NO_LOAD_PATH));
+  P_REPLACEMENT_CHECK(host.length == 0U);
+  p_replacement_host_stop(&host);
+}
+
 int main(void) {
   EchoRuntime    *echo;
   EchoSink       *sink;
@@ -305,6 +346,8 @@ int main(void) {
   p_replacement_bound_schema_mismatch(runtime);
   p_replacement_failed_suspend(runtime);
   p_replacement_failed_unload(runtime);
+  p_replacement_without_load_and_unload(runtime);
+  p_replacement_successor_without_load(runtime);
 
   proteus_runtime_destroy(runtime);
   p_test_error_check(echo_runtime_close(echo));

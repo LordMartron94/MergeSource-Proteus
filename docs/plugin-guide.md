@@ -18,13 +18,16 @@ The host publishes a header with its interfaces. Include it, along with
 4. One `PROTEUS_PLUGIN_DEFINE`, naming the plugin, its identifier, its version,
    both interface lists and the lifecycle.
 
+Call an imported function as `AppLog_write(&AppLog_import, 1, "x")`; the
+[host guide](host-guide.md#interfaces) says what a table holds.
+
 Every function in an imported table that the host does not have is `NULL`, and
-an absent optional interface is all `NULL`. Compare the function itself before
-calling; `context` may be `NULL` in an interface that is present:
+an absent optional interface is all `NULL`. Compare the function in the table
+before calling; `context` may be `NULL` in an interface that is present:
 
 ```c
 if (AppMetrics_import.count != NULL) {
-  AppMetrics_import.count(AppMetrics_import.context, "greet");
+  AppMetrics_count(&AppMetrics_import, "greet");
 }
 ```
 
@@ -36,10 +39,14 @@ you share with the host saves the two from spelling it differently.
 
 | Callback | When | Required |
 | --- | --- | --- |
-| `load` | after the image is loaded and the imports are filled | yes |
-| `unload` | before the image is unloaded | yes |
+| `load` | after the image is loaded and the imports are filled | no |
+| `unload` | before the image is unloaded | no |
 | `suspend` | before your replacement loads | with `resume`, or neither |
 | `resume` | when your replacement failed to load | with `suspend`, or neither |
+
+Leave a callback you do not need as `NULL`. Without `load`, `user_data` is
+`NULL`, and you cannot take over a predecessor's state: if it suspends with any,
+the replacement is refused and it resumes.
 
 Each returns `NEXUS_PROGRAM_ERROR_SUCCESS()` or a Nexus error. To fail with a
 message, `return PROTEUS_PLUGIN_FAILURE("unknown state version");`. `NULL` also
@@ -47,8 +54,9 @@ counts as a failure and says nothing. For error codes of your own, define a list
 with `NEXUS_ERROR_FACILITY_DEFINE`. The host logs your error and returns a
 Proteus code.
 
-- `unload` must leave nothing running: stop your threads and remove anything
-  that points into your image. It must also work on a suspended instance.
+- Nothing of yours may be left running once you are unloaded. `unload` is where
+  you stop your threads and remove anything that points into your image; with any
+  of those, do not leave it `NULL`. It must also work on a suspended instance.
 - `suspend` releases what a successor needs to claim, such as a port or a file.
   If it returns an error, you are still running.
 - `resume` takes those back. If it fails, the plugin is dead.

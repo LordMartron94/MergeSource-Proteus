@@ -35,9 +35,9 @@ static boolean counter_host_check(NexusError *error) {
 }
 
 static void counter_host_report(ExampleCounter *counter, int32 amount) {
-  int32 total = counter->add(counter->context, amount);
+  int32 total = ExampleCounter_add(counter, amount);
 
-  (void)counter_host_check(nexus_stdio_stdout_write_formatted("build %d, total %d\n", (int)counter->build(counter->context), (int)total));
+  (void)counter_host_check(nexus_stdio_stdout_write_formatted("build %d, total %d\n", (int)ExampleCounter_build(counter), (int)total));
 }
 
 int main(int argc, char **argv) {
