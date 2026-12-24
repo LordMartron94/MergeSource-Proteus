@@ -1097,23 +1097,35 @@ static NexusError *p_plugin_schema_check(const PPluginLoader *loader, const PPlu
 }
 
 /*
+Summary: the side whose schema is held against a plugin's use.
+Fields:
+  name            what a refusal calls it
+  schema          read only when the offered declaration is accepted
+  function_count  of that schema's declaration
+*/
+typedef struct PPluginOtherSide {
+  const char          *name;
+  const PPluginSchema *schema;
+  uint32               function_count;
+} PPluginOtherSide;
+
+/*
 Summary: hold one interface between its two sides: presence, version, schema.
 Params:
   use                  the plugin's use, or NULL when it has none
   offered              the declaration of the side that offers it, or NULL
   other                the side whose schema is held against the plugin's use
-  other_schema         read only when offered is accepted
 Errors: success also when an optional interface is absent or unacceptable.
 */
 static NexusError *p_plugin_loader_interface_check(const PPluginLoader *loader, const PPlugin *plugin, const char *identifier,
                                                    const PPluginContractUse *use, const ProteusInterfaceDeclaration *offered,
                                                    const ProteusVersionConstraint *constraint, uint32 presence, const char *requirer,
-                                                   const char *other, const PPluginSchema *other_schema, uint32 other_function_count) {
+                                                   PPluginOtherSide other) {
   char version_string[64];
 
   if (offered != NULL && p_version_constraint_check(constraint, offered->version)) {
     /* Without a use there is nothing of the plugin's to compare. */
-    return use != NULL ? p_plugin_schema_check(loader, plugin, use, other, other_schema, other_function_count) : NEXUS_PROGRAM_ERROR_SUCCESS();
+    return use != NULL ? p_plugin_schema_check(loader, plugin, use, other.name, other.schema, other.function_count) : NEXUS_PROGRAM_ERROR_SUCCESS();
   }
 
   if (presence == PROTEUS_OPTIONAL) {
@@ -1140,9 +1152,14 @@ static NexusError *p_plugin_loader_export_check(const PPluginLoader *loader, con
                                                 const PPluginSchema *table_schema, uint32 table_function_count) {
   const char               *identifier = required->declaration.identifier;
   const PPluginContractUse *use        = p_plugin_use_find(plugin, PROTEUS_INTERFACE_PROVIDES, identifier, NULL);
+  PPluginOtherSide          host;
+
+  host.name           = "host";
+  host.schema         = table_schema;
+  host.function_count = table_function_count;
 
   return p_plugin_loader_interface_check(loader, plugin, identifier, use, use != NULL ? &use->declaration : NULL, &required->constraint,
-                                         required->presence, "host", "host", table_schema, table_function_count);
+                                         required->presence, "host", host);
 }
 
 /*
@@ -1151,9 +1168,14 @@ Summary: hold a provider's export against a consumer's requirement of it.
 static NexusError *p_plugin_loader_connection_check(const PPluginLoader *loader, const PPlugin *provider, const PPluginContractUse *use) {
   const char               *identifier = use->declaration.identifier;
   const PPluginContractUse *offer      = p_plugin_use_find(provider, PROTEUS_INTERFACE_PROVIDES, identifier, NULL);
+  PPluginOtherSide          consumer;
+
+  consumer.name           = "consumer";
+  consumer.schema         = &use->schema;
+  consumer.function_count = use->declaration.function_count;
 
   return p_plugin_loader_interface_check(loader, provider, identifier, offer, offer != NULL ? &offer->declaration : NULL, &use->constraint,
-                                         use->presence, "consumer", "consumer", &use->schema, use->declaration.function_count);
+                                         use->presence, "consumer", consumer);
 }
 
 /*
@@ -1209,6 +1231,7 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
     const PPluginContractUse       *use = (const PPluginContractUse *)nexus_data_list_at_const(plugin->uses, i);
     const PPluginProvidedInterface *provided;
     const PPluginConnection        *connection;
+    PPluginOtherSide                host;
 
     /* Every declaration of the plugin, used by this host or not. */
     if (loader->config.pedantic_mode) {
@@ -1241,9 +1264,11 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
       continue;
     }
 
+    host.name           = "host";
+    host.schema         = provided != NULL ? &provided->schema : NULL;
+    host.function_count = provided != NULL ? provided->declaration.function_count : 0U;
     error = p_plugin_loader_interface_check(loader, plugin, use->declaration.identifier, use, provided != NULL ? &provided->declaration : NULL,
-                                            &use->constraint, use->presence, "plugin", "host", provided != NULL ? &provided->schema : NULL,
-                                            provided != NULL ? provided->declaration.function_count : 0U);
+                                            &use->constraint, use->presence, "plugin", host);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return error;

@@ -675,8 +675,8 @@ Errors:
   proteus_plugin_loader_plugin_load, without those of native loading and of the
   load callback, and without MISSING_INTERFACE for a required interface the host
   never declared.
-See: docs/adr/0005-admission-defers-an-undeclared-interface
 Thread-safety: serialize operations on a loader.
+See: docs/adr/0005-admission-defers-an-undeclared-interface
 */
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_admit(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
 /*

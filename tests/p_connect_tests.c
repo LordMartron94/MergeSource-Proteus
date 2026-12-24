@@ -15,14 +15,6 @@
     }                                                                                                                                                \
   } while (0)
 
-typedef struct PConnectHost {
-  PPluginLoader *loader;
-  PTestJournal   journal;
-
-  char       written[256]; /* What the plugins reported, in order. */
-  uint_large length;
-} PConnectHost;
-
 static uint32 p_connect_constructed = 0U;
 
 void p_replacement_tests_mark(void) {
@@ -32,25 +24,12 @@ void p_replacement_tests_mark(void) {
 void p_replacement_tests_unmapped_mark(void) {
 }
 
-static void p_connect_note(void *context, const char *event) {
-  PConnectHost *host = (PConnectHost *)context;
-  uint_large    size = nexus_strings_string_length_get(event);
-
-  P_CONNECT_CHECK(host->length + size < NEXUS_SIZEOF(host->written));
-  nexus_memory_bytes_copy(event, host->written + host->length, size);
-  host->length += size;
-}
-
-static void p_connect_host_create(ProteusRuntime *runtime, PConnectHost *host) {
-  nexus_memory_object_clear(*host);
-  host->journal.context = host;
-  host->journal.note    = p_connect_note;
-  host->loader          = p_test_unauthenticated_loader_create(runtime);
-  PROTEUS_PROVIDE(host->loader, PTestJournal, &host->journal);
+static void p_connect_host_create(ProteusRuntime *runtime, PTestHost *host) {
+  p_test_host_create(runtime, host);
   PROTEUS_REQUIRE(host->loader, PTestProbe, NULL, PROTEUS_OPTIONAL);
 }
 
-static PPlugin *p_connect_load(PConnectHost *host, const char *plugin_path) {
+static PPlugin *p_connect_load(PTestHost *host, const char *plugin_path) {
   PPlugin  *plugin;
   NexusPath path = nexus_filesystem_path_create(plugin_path);
 
@@ -59,28 +38,19 @@ static PPlugin *p_connect_load(PConnectHost *host, const char *plugin_path) {
   return plugin;
 }
 
-static PPlugin *p_connect_admit(PConnectHost *host, const char *plugin_path) {
-  PPlugin  *plugin;
-  NexusPath path = nexus_filesystem_path_create(plugin_path);
-
-  p_test_error_check(proteus_plugin_loader_plugin_admit(host->loader, &path, &plugin));
-
-  return plugin;
-}
-
-static void p_connect_destroy(PConnectHost *host, PPlugin *plugin) {
+static void p_connect_destroy(PTestHost *host, PPlugin *plugin) {
   p_test_error_check(proteus_plugin_loader_plugin_destroy(host->loader, plugin));
 }
 
 static void p_connect_calls(ProteusRuntime *runtime) {
-  PConnectHost host;
-  PPlugin     *provider;
-  PPlugin     *consumer;
-  PTestProbe   probe;
+  PTestHost  host;
+  PPlugin   *provider;
+  PPlugin   *consumer;
+  PTestProbe probe;
 
   p_connect_host_create(runtime, &host);
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
-  consumer = p_connect_admit(&host, P_CONNECT_CONSUMER_1_PATH);
+  consumer = p_test_admit(&host, P_CONNECT_CONSUMER_1_PATH);
 
   p_test_error_check(proteus_plugin_loader_plugin_connect(host.loader, provider, consumer, "test.peer"));
   p_test_error_check(proteus_plugin_loader_plugin_start(host.loader, consumer));
@@ -95,15 +65,15 @@ static void p_connect_calls(ProteusRuntime *runtime) {
   proteus_plugin_loader_destroy(host.loader);
 }
 
-static NexusError *p_connect_try(PConnectHost *host, PPlugin *provider, PPlugin *consumer) {
+static NexusError *p_connect_try(PTestHost *host, PPlugin *provider, PPlugin *consumer) {
   return proteus_plugin_loader_plugin_connect(host->loader, provider, consumer, "test.peer");
 }
 
 /*
 A connected, started consumer and the host's view of its peer.
 */
-static PPlugin *p_connect_start(PConnectHost *host, PPlugin *provider, const char *consumer_path, PTestProbe *out_probe) {
-  PPlugin *consumer = p_connect_admit(host, consumer_path);
+static PPlugin *p_connect_start(PTestHost *host, PPlugin *provider, const char *consumer_path, PTestProbe *out_probe) {
+  PPlugin *consumer = p_test_admit(host, consumer_path);
 
   p_test_error_check(p_connect_try(host, provider, consumer));
   p_test_error_check(proteus_plugin_loader_plugin_start(host->loader, consumer));
@@ -117,16 +87,16 @@ A connection that is refused runs none of the consumer's code, and leaves a
 required interface for start to refuse.
 */
 static void p_connect_refusal_check(ProteusRuntime *runtime, const char *provider_path, const char *consumer_path, NexusErrorCode code) {
-  PConnectHost host;
-  PPlugin     *provider;
-  PPlugin     *consumer;
-  NexusError  *error;
-  uint32       constructed;
+  PTestHost   host;
+  PPlugin    *provider;
+  PPlugin    *consumer;
+  NexusError *error;
+  uint32      constructed;
 
   p_connect_host_create(runtime, &host);
   provider    = p_connect_load(&host, provider_path);
   constructed = p_connect_constructed;
-  consumer    = p_connect_admit(&host, consumer_path);
+  consumer    = p_test_admit(&host, consumer_path);
   error       = p_connect_try(&host, provider, consumer);
 
   P_CONNECT_CHECK(error->code == code);
@@ -153,13 +123,13 @@ static void p_connect_refusals(ProteusRuntime *runtime) {
 An interface the host declares is the host's to serve.
 */
 static void p_connect_host_declared(ProteusRuntime *runtime) {
-  PConnectHost host;
-  PPlugin     *provider;
-  PPlugin     *consumer;
+  PTestHost host;
+  PPlugin  *provider;
+  PPlugin  *consumer;
 
   p_connect_host_create(runtime, &host);
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
-  consumer = p_connect_admit(&host, P_CONNECT_CONSUMER_OPTIONAL_PATH);
+  consumer = p_test_admit(&host, P_CONNECT_CONSUMER_OPTIONAL_PATH);
   PROTEUS_REQUIRE(host.loader, PTestPeer, NULL, PROTEUS_OPTIONAL);
 
   P_CONNECT_CHECK(p_connect_try(&host, provider, consumer)->code == GLOBAL_PROTEUS_LIBRARY_INCOMPATIBLE_INTERFACE);
@@ -174,12 +144,12 @@ An optional interface is absent, not refused, as one the host offers would be. A
 replacement of the provider can then supply it.
 */
 static void p_connect_optional(ProteusRuntime *runtime) {
-  PConnectHost host;
-  PPlugin     *provider;
-  PPlugin     *consumer;
-  PTestProbe   probe;
-  NexusPath    silent = nexus_filesystem_path_create(P_CONNECT_SILENT_PATH);
-  NexusPath    later  = nexus_filesystem_path_create(P_CONNECT_PROVIDER_4_PATH);
+  PTestHost  host;
+  PPlugin   *provider;
+  PPlugin   *consumer;
+  PTestProbe probe;
+  NexusPath  silent = nexus_filesystem_path_create(P_CONNECT_SILENT_PATH);
+  NexusPath  later  = nexus_filesystem_path_create(P_CONNECT_PROVIDER_4_PATH);
 
   p_connect_host_create(runtime, &host);
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
@@ -200,18 +170,18 @@ static void p_connect_optional(ProteusRuntime *runtime) {
 }
 
 static void p_connect_provider_replaced(ProteusRuntime *runtime, const char *first_path, const char *next_path, int32 carried) {
-  PConnectHost host;
-  PPlugin     *provider;
-  PPlugin     *started;
-  PPlugin     *waiting;
-  PTestProbe   probe;
-  PTestProbe   later;
-  NexusPath    next = nexus_filesystem_path_create(next_path);
+  PTestHost  host;
+  PPlugin   *provider;
+  PPlugin   *started;
+  PPlugin   *waiting;
+  PTestProbe probe;
+  PTestProbe later;
+  NexusPath  next = nexus_filesystem_path_create(next_path);
 
   p_connect_host_create(runtime, &host);
   provider = p_connect_load(&host, first_path);
   started  = p_connect_start(&host, provider, P_CONNECT_CONSUMER_1_PATH, &probe);
-  waiting  = p_connect_admit(&host, P_CONNECT_CONSUMER_2_PATH);
+  waiting  = p_test_admit(&host, P_CONNECT_CONSUMER_2_PATH);
   p_test_error_check(p_connect_try(&host, provider, waiting));
   P_CONNECT_CHECK(probe.peer_add(probe.context, 5) == 5);
 
@@ -235,12 +205,12 @@ A successor that fails, or that a connected consumer cannot take, leaves the old
 provider in service.
 */
 static void p_connect_provider_kept(ProteusRuntime *runtime, const char *next_path, NexusErrorCode code) {
-  PConnectHost host;
-  PPlugin     *provider;
-  PPlugin     *consumer;
-  PTestProbe   probe;
-  NexusError  *error;
-  NexusPath    next = nexus_filesystem_path_create(next_path);
+  PTestHost   host;
+  PPlugin    *provider;
+  PPlugin    *consumer;
+  PTestProbe  probe;
+  NexusError *error;
+  NexusPath   next = nexus_filesystem_path_create(next_path);
 
   p_connect_host_create(runtime, &host);
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
@@ -256,17 +226,17 @@ static void p_connect_provider_kept(ProteusRuntime *runtime, const char *next_pa
 }
 
 static void p_connect_provider_gone(ProteusRuntime *runtime) {
-  PConnectHost host;
-  PPlugin     *provider;
-  PPlugin     *started;
-  PPlugin     *waiting;
-  PTestProbe   probe;
-  NexusError  *error;
+  PTestHost   host;
+  PPlugin    *provider;
+  PPlugin    *started;
+  PPlugin    *waiting;
+  PTestProbe  probe;
+  NexusError *error;
 
   p_connect_host_create(runtime, &host);
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
   started  = p_connect_start(&host, provider, P_CONNECT_CONSUMER_1_PATH, &probe);
-  waiting  = p_connect_admit(&host, P_CONNECT_CONSUMER_2_PATH);
+  waiting  = p_test_admit(&host, P_CONNECT_CONSUMER_2_PATH);
   p_test_error_check(p_connect_try(&host, provider, waiting));
 
   p_test_error_check(proteus_plugin_loader_plugin_unload(host.loader, provider));
@@ -295,20 +265,20 @@ static void p_connect_provider_gone(ProteusRuntime *runtime) {
 Nothing is left to write into a consumer that went first, however it went.
 */
 static void p_connect_consumer_gone(ProteusRuntime *runtime) {
-  PConnectHost host;
-  PPlugin     *provider;
-  PPlugin     *started;
-  PPlugin     *waiting;
-  PPlugin     *unstartable;
-  PTestProbe   probe;
-  NexusError  *error;
-  NexusPath    next = nexus_filesystem_path_create(P_CONNECT_PROVIDER_2_PATH);
+  PTestHost   host;
+  PPlugin    *provider;
+  PPlugin    *started;
+  PPlugin    *waiting;
+  PPlugin    *unstartable;
+  PTestProbe  probe;
+  NexusError *error;
+  NexusPath   next = nexus_filesystem_path_create(P_CONNECT_PROVIDER_2_PATH);
 
   p_connect_host_create(runtime, &host);
   provider    = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
   started     = p_connect_start(&host, provider, P_CONNECT_CONSUMER_1_PATH, &probe);
-  waiting     = p_connect_admit(&host, P_CONNECT_CONSUMER_2_PATH);
-  unstartable = p_connect_admit(&host, P_CONNECT_CONSUMER_FAIL_LOAD_PATH);
+  waiting     = p_test_admit(&host, P_CONNECT_CONSUMER_2_PATH);
+  unstartable = p_test_admit(&host, P_CONNECT_CONSUMER_FAIL_LOAD_PATH);
   p_test_error_check(p_connect_try(&host, provider, waiting));
   p_test_error_check(p_connect_try(&host, provider, unstartable));
   error = proteus_plugin_loader_plugin_start(host.loader, unstartable);
@@ -326,16 +296,16 @@ static void p_connect_consumer_gone(ProteusRuntime *runtime) {
 Connecting an import again moves it to the other provider.
 */
 static void p_connect_moved(ProteusRuntime *runtime) {
-  PConnectHost host;
-  PPlugin     *first;
-  PPlugin     *second;
-  PPlugin     *consumer;
-  PTestProbe   probe;
+  PTestHost  host;
+  PPlugin   *first;
+  PPlugin   *second;
+  PPlugin   *consumer;
+  PTestProbe probe;
 
   p_connect_host_create(runtime, &host);
   first    = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
   second   = p_connect_load(&host, P_CONNECT_SECOND_PATH);
-  consumer = p_connect_admit(&host, P_CONNECT_CONSUMER_1_PATH);
+  consumer = p_test_admit(&host, P_CONNECT_CONSUMER_1_PATH);
   p_test_error_check(p_connect_try(&host, first, consumer));
   p_test_error_check(p_connect_try(&host, second, consumer));
   p_test_error_check(proteus_plugin_loader_plugin_start(host.loader, consumer));
@@ -350,17 +320,17 @@ static void p_connect_moved(ProteusRuntime *runtime) {
 }
 
 static void p_connect_consumer_replaced(ProteusRuntime *runtime) {
-  PConnectHost host;
-  PPlugin     *provider;
-  PPlugin     *consumer;
-  PTestProbe   probe;
-  NexusError  *error;
-  NexusPath    second = nexus_filesystem_path_create(P_CONNECT_CONSUMER_2_PATH);
-  NexusPath    newer  = nexus_filesystem_path_create(P_CONNECT_CONSUMER_NEWER_PATH);
-  NexusPath    failed = nexus_filesystem_path_create(P_CONNECT_CONSUMER_FAIL_LOAD_PATH);
-  NexusPath    alone  = nexus_filesystem_path_create(P_CONNECT_CONSUMER_ALONE_PATH);
-  NexusPath    next   = nexus_filesystem_path_create(P_CONNECT_PROVIDER_2_PATH);
-  uint32       constructed;
+  PTestHost   host;
+  PPlugin    *provider;
+  PPlugin    *consumer;
+  PTestProbe  probe;
+  NexusError *error;
+  NexusPath   second = nexus_filesystem_path_create(P_CONNECT_CONSUMER_2_PATH);
+  NexusPath   newer  = nexus_filesystem_path_create(P_CONNECT_CONSUMER_NEWER_PATH);
+  NexusPath   failed = nexus_filesystem_path_create(P_CONNECT_CONSUMER_FAIL_LOAD_PATH);
+  NexusPath   alone  = nexus_filesystem_path_create(P_CONNECT_CONSUMER_ALONE_PATH);
+  NexusPath   next   = nexus_filesystem_path_create(P_CONNECT_PROVIDER_2_PATH);
+  uint32      constructed;
 
   p_connect_host_create(runtime, &host);
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
