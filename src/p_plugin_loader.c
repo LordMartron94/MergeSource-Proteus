@@ -1225,8 +1225,8 @@ static void p_plugin_loader_table_fill(const PPlugin *plugin, const ProteusInter
 Summary: check both sides' requirements before the image is loaded.
 Params:
   connected            the handle whose connections serve the plugin, or NULL
-  undeclared_deferred  TRUE leaves out a required interface that the host never
-    declared, for a later check to decide
+  undeclared_deferred  TRUE leaves out a required interface that the host does
+    not offer, for a later check to decide
 */
 static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader, const PPlugin *plugin, const PPlugin *connected,
                                                     boolean undeclared_deferred) {
@@ -1266,7 +1266,7 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
 
     provided = p_plugin_provided_find(loader, use->declaration.identifier);
 
-    if (provided == NULL && undeclared_deferred && p_plugin_required_find(loader, use->declaration.identifier) == NULL) {
+    if (provided == NULL && undeclared_deferred) {
       continue;
     }
 
@@ -2003,9 +2003,9 @@ NexusError *proteus_plugin_loader_plugin_connect(PPluginLoader *loader, PPlugin 
   use = p_plugin_use_find(consumer, PROTEUS_INTERFACE_REQUIRES, interface_identifier, NULL);
   NEXUS_PROGRAM_PRECONDITION(use != NULL, "consumer must require the interface");
 
-  if (p_plugin_provided_find(loader, interface_identifier) != NULL || p_plugin_required_find(loader, interface_identifier) != NULL) {
+  if (p_plugin_provided_find(loader, interface_identifier) != NULL) {
     error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INCOMPATIBLE_INTERFACE,
-                                        "plugin '%s' cannot be connected: the host declares interface '%s' itself",
+                                        "plugin '%s' cannot be connected: the host offers interface '%s' itself",
                                         consumer->metadata.plugin_identifier, interface_identifier);
   } else {
     error = p_plugin_loader_connection_check(loader, provider, use);

@@ -50,7 +50,7 @@ checks, imports, `load`.
 
 Admission is that order up to the native load, and start is the rest, preceded
 by the interface and schema comparison again. A load is the two in one call.
-Admission alone lets through a required interface the host never declared,
+Admission alone lets through a required interface the host does not offer,
 which start then refuses unless it has been connected. Trust is decided at
 admission only.
 

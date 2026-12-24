@@ -119,19 +119,33 @@ static void p_connect_refusals(ProteusRuntime *runtime) {
   p_connect_refusal_check(runtime, P_CONNECT_PROVIDER_1_PATH, P_CONNECT_CONSUMER_SCHEMA_PATH, GLOBAL_PROTEUS_LIBRARY_SCHEMA_MISMATCH);
 }
 
+static const PTestPeer p_connect_host_peer = {NULL, NULL, NULL};
+
 /*
-An interface the host declares is the host's to serve.
+An interface the host offers is the host's to serve. One it only requires, an
+extension point it calls, another plugin can require and be connected over,
+also when the host required it before the consumer was admitted.
 */
 static void p_connect_host_declared(ProteusRuntime *runtime) {
-  PTestHost host;
-  PPlugin  *provider;
-  PPlugin  *consumer;
+  PTestHost  host;
+  PPlugin   *provider;
+  PPlugin   *consumer;
+  PTestProbe probe;
 
   p_connect_host_create(runtime, &host);
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
-  consumer = p_test_admit(&host, P_CONNECT_CONSUMER_OPTIONAL_PATH);
   PROTEUS_REQUIRE(host.loader, PTestPeer, NULL, PROTEUS_OPTIONAL);
+  consumer = p_connect_start(&host, provider, P_CONNECT_CONSUMER_1_PATH, &probe);
+  P_CONNECT_CHECK(probe.peer_build(probe.context) == 1);
+  p_connect_destroy(&host, consumer);
 
+  /* Unconnected, it is refused at start and not at admission. */
+  consumer = p_test_admit(&host, P_CONNECT_CONSUMER_1_PATH);
+  P_CONNECT_CHECK(proteus_plugin_loader_plugin_start(host.loader, consumer)->code == GLOBAL_PROTEUS_LIBRARY_MISSING_INTERFACE);
+  p_connect_destroy(&host, consumer);
+
+  consumer = p_test_admit(&host, P_CONNECT_CONSUMER_OPTIONAL_PATH);
+  PROTEUS_PROVIDE(host.loader, PTestPeer, &p_connect_host_peer);
   P_CONNECT_CHECK(p_connect_try(&host, provider, consumer)->code == GLOBAL_PROTEUS_LIBRARY_INCOMPATIBLE_INTERFACE);
 
   p_connect_destroy(&host, consumer);
