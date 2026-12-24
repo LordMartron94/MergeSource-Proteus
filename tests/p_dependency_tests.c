@@ -201,7 +201,7 @@ static void p_dependency_overlaid_copy_write(const char *source_path, const char
   uint_large table_size    = 0;
   uint_large table_offset;
   uint_large table_segment;
-  uint_large note_segment = 0;
+  uint_large spare_segment = 0; /* A program header the added segment may take. */
   uint_large i;
   uint_large j;
   Elf64_Ehdr header;
@@ -215,8 +215,9 @@ static void p_dependency_overlaid_copy_write(const char *source_path, const char
   for (i = 0; i < header.e_phnum; i++) {
     nexus_memory_bytes_copy(original + header.e_phoff + (i * header.e_phentsize), &segment, NEXUS_SIZEOF(segment));
 
-    if (segment.p_type == PT_NOTE) {
-      note_segment = i;
+    /* gcc links a PT_NOTE after the table's segment; clang may link none, and only unwinding misses the other. */
+    if (segment.p_type == PT_NOTE || segment.p_type == PT_GNU_EH_FRAME) {
+      spare_segment = i;
     }
 
     if (segment.p_type != PT_DYNAMIC) {
@@ -237,7 +238,7 @@ static void p_dependency_overlaid_copy_write(const char *source_path, const char
   table_offset = p_dependency_offset_get(original, &header, table_address, &table_segment);
   /* The added segment starts in the last bytes of the page that the table is in. */
   P_DEPENDENCY_CHECK((table_address & 4095U) + table_size < 4080U);
-  P_DEPENDENCY_CHECK(note_segment > table_segment);
+  P_DEPENDENCY_CHECK(spare_segment > table_segment);
 
   P_DEPENDENCY_CHECK((table_offset & ~(uint_large)4095U) + 4096U <= size);
 
@@ -263,7 +264,7 @@ static void p_dependency_overlaid_copy_write(const char *source_path, const char
   }
 
   /* The loader wants segments in address order: it goes right after the table's. */
-  for (i = note_segment; i > table_segment + 1U; i--) {
+  for (i = spare_segment; i > table_segment + 1U; i--) {
     nexus_memory_bytes_copy(original + header.e_phoff + ((i - 1U) * header.e_phentsize), copy + header.e_phoff + (i * header.e_phentsize),
                             header.e_phentsize);
   }
