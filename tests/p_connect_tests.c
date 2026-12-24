@@ -126,7 +126,7 @@ An interface the host offers is the host's to serve. One it only requires, an
 extension point it calls, another plugin can require and be connected over,
 also when the host required it before the consumer was admitted.
 */
-static void p_connect_host_declared(ProteusRuntime *runtime) {
+static void p_connect_host_offered(ProteusRuntime *runtime) {
   PTestHost  host;
   PPlugin   *provider;
   PPlugin   *consumer;
@@ -388,7 +388,7 @@ int main(void) {
 
   p_connect_calls(runtime);
   p_connect_refusals(runtime);
-  p_connect_host_declared(runtime);
+  p_connect_host_offered(runtime);
   p_connect_optional(runtime);
   p_connect_provider_replaced(runtime, P_CONNECT_PROVIDER_1_PATH, P_CONNECT_PROVIDER_2_PATH, 0);
   p_connect_provider_replaced(runtime, P_CONNECT_STATEFUL_1_PATH, P_CONNECT_STATEFUL_2_PATH, 5);

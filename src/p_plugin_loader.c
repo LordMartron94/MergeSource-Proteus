@@ -1225,11 +1225,11 @@ static void p_plugin_loader_table_fill(const PPlugin *plugin, const ProteusInter
 Summary: check both sides' requirements before the image is loaded.
 Params:
   connected            the handle whose connections serve the plugin, or NULL
-  undeclared_deferred  TRUE leaves out a required interface that the host does
+  unoffered_deferred  TRUE leaves out a required interface that the host does
     not offer, for a later check to decide
 */
 static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader, const PPlugin *plugin, const PPlugin *connected,
-                                                    boolean undeclared_deferred) {
+                                                    boolean unoffered_deferred) {
   NexusError *error;
   uint_large  i;
 
@@ -1266,7 +1266,7 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
 
     provided = p_plugin_provided_find(loader, use->declaration.identifier);
 
-    if (provided == NULL && undeclared_deferred) {
+    if (provided == NULL && unoffered_deferred) {
       continue;
     }
 
@@ -1580,9 +1580,9 @@ Summary: capture an image and check all that its bytes can tell. None of its
 code runs.
 Params:
   predecessor          the running plugin the image is to replace, or NULL
-  undeclared_deferred  as for p_plugin_loader_interfaces_check
+  unoffered_deferred  as for p_plugin_loader_interfaces_check
 */
-static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const NexusPath *path, const PPlugin *predecessor, boolean undeclared_deferred,
+static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const NexusPath *path, const PPlugin *predecessor, boolean unoffered_deferred,
                                                PPlugin **out_plugin) {
   NexusError *error;
 
@@ -1750,7 +1750,7 @@ static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const Nexu
     goto failure;
   }
 
-  error = p_plugin_loader_interfaces_check(loader, plugin, predecessor, undeclared_deferred);
+  error = p_plugin_loader_interfaces_check(loader, plugin, predecessor, unoffered_deferred);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto failure;
