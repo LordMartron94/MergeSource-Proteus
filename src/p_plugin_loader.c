@@ -1926,7 +1926,7 @@ NexusError *proteus_plugin_loader_plugin_start(PPluginLoader *loader, PPlugin *p
 
   plugin->startable = FALSE;
 
-  /* The imports are filled from what the host offers now. */
+  /* The imports are filled from what serves them now. */
   error = p_plugin_loader_interfaces_check(loader, plugin, plugin, FALSE);
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {

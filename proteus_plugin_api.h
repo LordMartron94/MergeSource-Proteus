@@ -627,6 +627,10 @@ Description:
   fills before load. Functions the host does not have are NULL, and everything is
   NULL for an absent optional interface. Call them as
   AppLog_write(&AppLog_import, 1, "x").
+  The host may serve an import with another plugin instead. Proteus then
+  rewrites it when that plugin is replaced, and zeroes it, a required one too,
+  when that plugin is unloaded. A plugin that can outlive its provider reads the
+  import at each call and checks the function for NULL first.
 
     PROTEUS_IMPORT_DEFINE(AppLog);
 

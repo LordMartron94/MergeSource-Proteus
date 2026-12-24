@@ -81,6 +81,12 @@ copying declarations by hand: Proteus compares type names as written, sizes,
 and the layout of listed structs, and cannot tell two different types apart if
 those agree.
 
+A host may serve one of your required interfaces with another plugin. You write
+nothing different to import or export it, but the import can change while you
+run: it is rewritten when that plugin is replaced and zeroed, required or not,
+when it is unloaded. Do not keep a function pointer copied out of the table, and
+check it for NULL if your plugin can outlive its provider.
+
 ## Building
 
 ```cmake
