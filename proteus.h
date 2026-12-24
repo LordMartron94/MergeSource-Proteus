@@ -10,7 +10,8 @@ See: DESIGN.md, docs/host-guide.md, docs/threat-model.md,
   docs/adr/0001-immutable-admission-image,
   docs/adr/0002-authenticate-by-default-confine-on-request,
   docs/adr/0003-interfaces-are-macro-lists-checked-before-execution,
-  docs/adr/0004-replacement-suspends-the-old-plugin
+  docs/adr/0004-replacement-suspends-the-old-plugin,
+  docs/adr/0005-admission-defers-an-undeclared-interface
 */
 #pragma once
 
@@ -652,8 +653,10 @@ Description:
   native load, so no plugin code runs, constructors included. The plugin's
   metadata and declared interfaces can then be read, and
   proteus_plugin_loader_plugin_start runs exactly this image later.
-  The interfaces are compared here too, so a plugin that requires one the host
-  does not offer yet is refused: offer and require everything before admitting.
+  The interfaces are compared here too, so offer and require all of yours
+  before admitting. A required interface that the host never declared, neither
+  offered nor required, is let through, and start refuses the plugin if it is
+  still not connected.
   Trust, version constraints and allowed dependencies are decided here: changing
   them afterwards, like removing trust from a running plugin, does not reach an
   admitted one. Destroy it to withdraw it.
@@ -670,7 +673,9 @@ Ownership:
 Errors:
   NULL arguments assert. Refuses with the codes of
   proteus_plugin_loader_plugin_load, without those of native loading and of the
-  load callback.
+  load callback, and without MISSING_INTERFACE for a required interface the host
+  never declared.
+See: docs/adr/0005-admission-defers-an-undeclared-interface
 Thread-safety: serialize operations on a loader.
 */
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_admit(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
@@ -681,6 +686,9 @@ Description:
   because they may have changed since admission. Then gives the admitted image
   to the native loader, fills its imports and calls its load callback. The file
   is not read again.
+  Signer and hash trust, version constraints and allowed dependencies are not
+  checked again: a signer or hash revoked since admission does not stop the
+  start.
 Params:
   loader  borrowed; owner of the plugin
   plugin  borrowed; admitted, and neither started nor unloaded
@@ -701,7 +709,8 @@ extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_start(PPluginLoa
 Summary: proteus_plugin_loader_plugin_load admits, checks and loads one plugin.
 Description:
   It is proteus_plugin_loader_plugin_admit and _start in one call, and leaves
-  no handle behind when either fails. In order: capture the file into an image; check its ELF structure, metadata
+  no handle behind when either fails. With nothing able to connect between the
+  two, it refuses every missing required interface before the native load. In order: capture the file into an image; check its ELF structure, metadata
   and Proteus ABI version; authenticate it; apply the version constraint and the
   dependency list; compare its interfaces with the host's. Only then is the
   image given to the native loader, which runs its constructors, and after that

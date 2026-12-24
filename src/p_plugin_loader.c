@@ -1132,8 +1132,11 @@ static NexusError *p_plugin_loader_export_check(const PPluginLoader *loader, con
 
 /*
 Summary: check both sides' requirements before the image is loaded.
+Params:
+  undeclared_deferred  TRUE leaves out a required interface that the host never
+    declared, for a later check to decide
 */
-static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader, const PPlugin *plugin) {
+static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader, const PPlugin *plugin, boolean undeclared_deferred) {
   NexusError *error;
   uint_large  i;
 
@@ -1155,9 +1158,14 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
     }
 
     provided = p_plugin_provided_find(loader, use->declaration.identifier);
-    error    = p_plugin_loader_interface_check(loader, plugin, use->declaration.identifier, use, provided != NULL ? &provided->declaration : NULL,
-                                               &use->constraint, use->presence, "plugin", provided != NULL ? &provided->schema : NULL,
-                                               provided != NULL ? provided->declaration.function_count : 0U);
+
+    if (provided == NULL && undeclared_deferred && p_plugin_required_find(loader, use->declaration.identifier) == NULL) {
+      continue;
+    }
+
+    error = p_plugin_loader_interface_check(loader, plugin, use->declaration.identifier, use, provided != NULL ? &provided->declaration : NULL,
+                                            &use->constraint, use->presence, "plugin", provided != NULL ? &provided->schema : NULL,
+                                            provided != NULL ? provided->declaration.function_count : 0U);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return error;
@@ -1414,9 +1422,11 @@ static NexusError *p_plugin_loader_successor_check(const PPluginLoader *loader, 
 Summary: capture an image and check all that its bytes can tell. None of its
 code runs.
 Params:
-  predecessor  the running plugin the image is to replace, or NULL
+  predecessor          the running plugin the image is to replace, or NULL
+  undeclared_deferred  as for p_plugin_loader_interfaces_check
 */
-static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const NexusPath *path, const PPlugin *predecessor, PPlugin **out_plugin) {
+static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const NexusPath *path, const PPlugin *predecessor, boolean undeclared_deferred,
+                                               PPlugin **out_plugin) {
   NexusError *error;
 
   PDynamicLibrary *library;
@@ -1583,7 +1593,7 @@ static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const Nexu
     goto failure;
   }
 
-  error = p_plugin_loader_interfaces_check(loader, plugin);
+  error = p_plugin_loader_interfaces_check(loader, plugin, undeclared_deferred);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
     goto failure;
@@ -1681,7 +1691,7 @@ static NexusError *p_plugin_loader_plugin_open(PPluginLoader *loader, const Nexu
 
   *out_plugin = NULL;
 
-  error = p_plugin_loader_image_admit(loader, path, predecessor, &plugin);
+  error = p_plugin_loader_image_admit(loader, path, predecessor, FALSE, &plugin);
 
   if (plugin == NULL) {
     return error;
@@ -1765,7 +1775,7 @@ NexusError *proteus_plugin_loader_plugin_admit(PPluginLoader *loader, const Nexu
   NEXUS_PROGRAM_PRECONDITION(path != NULL, "path must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(out_plugin != NULL, "out_plugin must not be NULL");
 
-  error = p_plugin_loader_image_admit(loader, path, NULL, out_plugin);
+  error = p_plugin_loader_image_admit(loader, path, NULL, TRUE, out_plugin);
 
   if (*out_plugin == NULL) {
     return error;
@@ -1790,7 +1800,7 @@ NexusError *proteus_plugin_loader_plugin_start(PPluginLoader *loader, PPlugin *p
   plugin->startable = FALSE;
 
   /* The imports are filled from what the host offers now. */
-  error = p_plugin_loader_interfaces_check(loader, plugin);
+  error = p_plugin_loader_interfaces_check(loader, plugin, FALSE);
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
     error = p_plugin_loader_image_load(loader, plugin);

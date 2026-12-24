@@ -200,6 +200,32 @@ static void p_admission_interfaces_changed(ProteusRuntime *runtime) {
   proteus_plugin_loader_destroy(host.loader);
 }
 
+/*
+A required interface the host never declared may still be connected, so only
+start refuses it. A load has no time to connect, and refuses at once.
+*/
+static void p_admission_undeclared_interface(ProteusRuntime *runtime) {
+  PAdmissionHost host;
+  PPlugin       *plugin = NULL;
+  NexusPath      path   = nexus_filesystem_path_create(P_ADMISSION_PLUGIN_PATH);
+  NexusError    *error;
+  uint32         constructed = p_admission_constructed;
+
+  nexus_memory_object_clear(host);
+  host.loader = p_test_unauthenticated_loader_create(runtime);
+
+  error = proteus_plugin_loader_plugin_load(host.loader, &path, &plugin);
+  P_ADMISSION_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_MISSING_INTERFACE && plugin == NULL);
+
+  plugin = p_admission_admit(&host, P_ADMISSION_PLUGIN_PATH);
+  error  = proteus_plugin_loader_plugin_start(host.loader, plugin);
+
+  P_ADMISSION_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_MISSING_INTERFACE);
+  P_ADMISSION_CHECK(p_admission_constructed == constructed);
+  p_test_error_check(proteus_plugin_loader_plugin_destroy(host.loader, plugin));
+  proteus_plugin_loader_destroy(host.loader);
+}
+
 static void p_admission_declared_interfaces(ProteusRuntime *runtime) {
   PAdmissionHost         host;
   PPlugin               *plugin;
@@ -245,6 +271,7 @@ int main(void) {
   p_admission_failed_load(runtime);
   p_admission_pinned_failed_load(runtime);
   p_admission_interfaces_changed(runtime);
+  p_admission_undeclared_interface(runtime);
   p_admission_declared_interfaces(runtime);
 
   proteus_runtime_destroy(runtime);

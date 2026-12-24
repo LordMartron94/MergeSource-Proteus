@@ -304,11 +304,15 @@ if (host_check(proteus_plugin_loader_plugin_admit(loader, &path, &plugin))) {
 
 Admission captures the file and checks everything a load checks before the
 native loader sees it, with the same errors. That includes the interfaces, so
-offer and require all of yours before admitting. No plugin code runs, constructors
-included. `start` runs exactly the captured image, whatever has happened to the
-file since. It compares interfaces again, because the host's tables may have
-changed, but not trust, version constraints or dependency names: to withdraw an
-admitted plugin, destroy it.
+offer and require all of yours before admitting. The one exception is a required
+interface you never declared, neither offered nor required: admission lets it
+through, and `start` refuses the plugin with `MISSING_INTERFACE` if it is still
+not connected. No plugin code runs, constructors included. `start` runs exactly
+the captured image, whatever has happened to the file since. It compares
+interfaces again, because the host's tables may have changed, but it does not
+re-check signer or hash trust, version constraints or dependency names: a key
+revoked after admission does not stop the start. To withdraw an admitted plugin,
+destroy it.
 
 Until it is started a plugin has no lifecycle. `destroy` and the functions that
 read its metadata and interfaces work, `unload` runs nothing and gives up the
