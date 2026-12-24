@@ -35,7 +35,7 @@ _Avoid_: API table, vtable
 
 **Connection**:
 One **Plugin**'s required **Interface** served by what another **Plugin**
-provides, where the **Host** has no declaration of that **Interface**. The one
+provides, where the **Host** does not offer that **Interface**. The one
 that requires is the consumer, the other the provider.
 _Avoid_: Binding (which fills a table of the **Host**), link
 

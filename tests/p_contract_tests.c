@@ -187,10 +187,10 @@ static PPlugin *p_contract_load(PPluginLoader *loader, const char *plugin_path) 
 }
 
 /*
-A required interface the host never declared is admitted, and refused at start
+A required interface the host does not offer is admitted, and refused at start
 before any code of the plugin has run.
 */
-static void p_contract_undeclared_check(PPluginLoader *loader, const char *plugin_path) {
+static void p_contract_unoffered_check(PPluginLoader *loader, const char *plugin_path) {
   PPlugin    *plugin      = NULL;
   NexusPath   path        = nexus_filesystem_path_create(plugin_path);
   uint32      constructed = p_contract_constructed;
@@ -216,10 +216,10 @@ static void p_contract_refusals(ProteusRuntime *runtime) {
 
   /* The plugin requires something the host does not offer. */
   loader = p_contract_host_create(runtime, &log);
-  p_contract_undeclared_check(loader, P_CONTRACT_NEEDS_CLOCK_PATH);
-  /* Expecting it of plugins declares it, so admission refuses it too. */
+  p_contract_unoffered_check(loader, P_CONTRACT_NEEDS_CLOCK_PATH);
+  /* Expecting it of plugins does not offer it: another plugin may still serve it. */
   PROTEUS_REQUIRE(loader, PTestClock, NULL, PROTEUS_OPTIONAL);
-  p_contract_refusal_check(loader, P_CONTRACT_NEEDS_CLOCK_PATH, GLOBAL_PROTEUS_LIBRARY_MISSING_INTERFACE);
+  p_contract_unoffered_check(loader, P_CONTRACT_NEEDS_CLOCK_PATH);
   p_contract_refusal_check(loader, P_CONTRACT_LOG_MAJOR_PATH, GLOBAL_PROTEUS_LIBRARY_INCOMPATIBLE_INTERFACE);
   p_contract_refusal_check(loader, P_CONTRACT_BAD_CONSTRAINT_PATH, GLOBAL_PROTEUS_LIBRARY_INVALID_CONTRACT);
   /* The host requires greeter 1.1; this plugin has 1.0. */
@@ -237,7 +237,7 @@ static void p_contract_refusals(ProteusRuntime *runtime) {
 
   /* A host that offers nothing. */
   loader = p_test_unauthenticated_loader_create(runtime);
-  p_contract_undeclared_check(loader, P_CONTRACT_PLUGIN_PATH);
+  p_contract_unoffered_check(loader, P_CONTRACT_PLUGIN_PATH);
   proteus_plugin_loader_destroy(loader);
 }
 

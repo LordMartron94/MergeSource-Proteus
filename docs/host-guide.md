@@ -305,7 +305,7 @@ if (host_check(proteus_plugin_loader_plugin_admit(loader, &path, &plugin))) {
 Admission captures the file and checks everything a load checks before the
 native loader sees it, with the same errors. That includes the interfaces, so
 offer and require all of yours before admitting. The one exception is a required
-interface you never declared, neither offered nor required: admission lets it
+interface you do not offer, even one you require: admission lets it
 through, and `start` refuses the plugin with `MISSING_INTERFACE` if it is still
 not connected. No plugin code runs, constructors included. `start` runs exactly
 the captured image, whatever has happened to the file since. It compares
@@ -322,8 +322,8 @@ plugins, like loaded ones, are destroyed before the loader.
 
 ## Connecting two plugins
 
-One plugin can call another over an interface your program has no declaration
-of. Start the provider, admit the consumer, connect them, then start the
+One plugin can call another over an interface your program does not offer. You
+may require it too, as an extension point your program calls. Start the provider, admit the consumer, connect them, then start the
 consumer:
 
 ```c
