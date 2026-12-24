@@ -4,8 +4,9 @@ Proteus is a C library for applications that load plugins. The application (the
 host) and each plugin state which functions they offer and expect. Proteus
 checks that the plugin file is one the host trusts and that both sides agree,
 before any plugin code runs. A host can also stop there, read what the plugin
-declares, and start it later. It can then replace a running plugin with a newer
-build and keep the old one if that fails.
+declares, and start it later, or first connect it to a running plugin so that one
+calls the other. It can then replace a running plugin with a newer build and keep
+the old one if that fails.
 
 **A plugin that is loaded can do anything the host can.** This release
 authenticates plugins and does not confine them. Read the

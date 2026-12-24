@@ -296,3 +296,43 @@ target_compile_definitions(proteus_admission_tests PRIVATE
 add_test(NAME proteus_admission COMMAND proteus_admission_tests)
 
 endif()
+
+# --- CONNECT ---
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+add_executable(proteus_connect_tests p_connect_tests.c)
+target_link_libraries(proteus_connect_tests PRIVATE MergeSource::Options Proteus::Proteus)
+set_target_properties(proteus_connect_tests PROPERTIES ENABLE_EXPORTS ON)
+
+function(proteus_connect_fixture name build)
+    add_library(proteus_connect_${name} SHARED fixtures/p_connect.c)
+    target_link_libraries(proteus_connect_${name} PRIVATE MergeSource::Options Proteus::PluginAPI)
+    set_target_properties(proteus_connect_${name} PROPERTIES C_VISIBILITY_PRESET hidden)
+    target_compile_definitions(proteus_connect_${name} PRIVATE P_CONNECT_BUILD=${build} ${ARGN})
+    add_dependencies(proteus_connect_tests proteus_connect_${name})
+    string(TOUPPER "${name}" upper)
+    target_compile_definitions(proteus_connect_tests PRIVATE P_CONNECT_${upper}_PATH="$<TARGET_FILE:proteus_connect_${name}>")
+endfunction()
+
+proteus_connect_fixture(provider_1 1)
+proteus_connect_fixture(provider_2 2)
+proteus_connect_fixture(provider_4 4)
+proteus_connect_fixture(stateful_1 1 P_CONNECT_STATEFUL=1)
+proteus_connect_fixture(stateful_2 2 P_CONNECT_STATEFUL=1)
+proteus_connect_fixture(fail_load 3 P_CONNECT_FAIL_LOAD=1)
+proteus_connect_fixture(major 3 P_CONNECT_MAJOR=1)
+proteus_connect_fixture(schema 3 P_CONNECT_OTHER_SCHEMA=1)
+proteus_connect_fixture(silent 3 P_CONNECT_SILENT=1)
+proteus_connect_fixture(second 2 P_CONNECT_IDENTIFIER="proteus.test.second")
+proteus_connect_fixture(consumer_1 1 P_CONNECT_CONSUMER=1)
+proteus_connect_fixture(consumer_2 2 P_CONNECT_CONSUMER=1)
+proteus_connect_fixture(consumer_newer 3 P_CONNECT_CONSUMER=1 P_CONNECT_MINOR_NEEDED=1)
+proteus_connect_fixture(consumer_schema 3 P_CONNECT_CONSUMER=1 P_CONNECT_OTHER_SCHEMA=1)
+proteus_connect_fixture(consumer_fail_load 3 P_CONNECT_CONSUMER=1 P_CONNECT_FAIL_LOAD=1)
+proteus_connect_fixture(consumer_alone 3 P_CONNECT_CONSUMER=1 P_CONNECT_ALONE=1)
+proteus_connect_fixture(consumer_optional 3 P_CONNECT_CONSUMER=1 P_CONNECT_PRESENCE=PROTEUS_OPTIONAL)
+proteus_connect_fixture(consumer_optional_newer 3 P_CONNECT_CONSUMER=1 P_CONNECT_PRESENCE=PROTEUS_OPTIONAL P_CONNECT_MINOR_NEEDED=1)
+
+add_test(NAME proteus_connect COMMAND proteus_connect_tests)
+
+endif()

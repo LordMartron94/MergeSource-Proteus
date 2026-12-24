@@ -33,6 +33,12 @@ A named, versioned set of functions that one side of the **Host** and **Plugin**
 pair provides and the other requires.
 _Avoid_: API table, vtable
 
+**Connection**:
+One **Plugin**'s required **Interface** served by what another **Plugin**
+provides, where the **Host** has no declaration of that **Interface**. The one
+that requires is the consumer, the other the provider.
+_Avoid_: Binding (which fills a table of the **Host**), link
+
 **Function schema**:
 The declared parameter and return types of a function in an **Interface**, used
 to check that both sides mean the same signature.

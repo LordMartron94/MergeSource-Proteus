@@ -11,8 +11,9 @@ the two may call, and how one plugin is exchanged for another.
 
 The host owns the trust decisions, the interfaces, when to load or replace, and
 keeping calls out of the way. The plugin owns its behaviour and its state.
-Proteus does not resolve dependencies or load order, watch files, store trust,
-connect plugins to each other or restrict what loaded code does.
+Proteus connects two plugins when the host asks it to. It does not choose which,
+resolve dependencies or load order, watch files, store trust or restrict what
+loaded code does.
 
 Nexus supplies memory, files, executable snapshots, hashing and signatures.
 Echo, borrowed from the host, carries the logs.
@@ -33,6 +34,8 @@ sees it.
   position. The function generated for each entry only calls through it.
 - An interface's list passes the interface's name to every entry, so each entry
   expands on its own, by rules the C standard fully defines.
+- A connection is checked from the two images and then behaves as a bound table:
+  the provider's replacement rewrites it and its removal zeroes it.
 - A replacement ends with the old plugin working or the new one; the exception
   is an old plugin that cannot resume, which is marked failed.
 - Plugin state is never dropped silently: a successor without `load` is refused
@@ -70,7 +73,8 @@ admission only.
 ## 5. Internal state
 
 A loader holds its trust registries, constraints, allowed names, copies of the
-offered tables, the required interfaces and the addresses of bound tables. A
+offered tables, the required interfaces, the addresses of bound tables and which
+plugin serves which import of which. A
 plugin holds its image, metadata, lifecycle and interface uses. None of it is
 persisted or shared between loaders, and there are no locks or threads.
 

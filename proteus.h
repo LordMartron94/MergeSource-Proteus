@@ -660,8 +660,8 @@ Description:
   Trust, version constraints and allowed dependencies are decided here: changing
   them afterwards, like removing trust from a running plugin, does not reach an
   admitted one. Destroy it to withdraw it.
-  An admitted plugin accepts start, destroy, metadata_get, interface_count_get
-  and interface_get. unload succeeds, runs nothing and gives up the admission,
+  An admitted plugin accepts connect, as the consumer, start, destroy,
+  metadata_get, interface_count_get and interface_get. unload succeeds, runs nothing and gives up the admission,
   after which start is no longer valid. bind and replace assert.
 Params:
   loader      borrowed
@@ -682,8 +682,9 @@ extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_admit(PPluginLoa
 /*
 Summary: proteus_plugin_loader_plugin_start loads an admitted plugin.
 Description:
-  Compares the plugin's interfaces with what the host offers and requires now,
-  because they may have changed since admission. Then gives the admitted image
+  Compares the plugin's interfaces with its connections and with what the host
+  offers and requires now, because they may have changed since admission. A
+  failed start ends the plugin's connections. Then gives the admitted image
   to the native loader, fills its imports and calls its load callback. The file
   is not read again.
   Signer and hash trust, version constraints and allowed dependencies are not
@@ -705,6 +706,47 @@ Errors:
 Thread-safety: serialize operations on a loader.
 */
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_start(PPluginLoader *loader, PPlugin *plugin);
+/*
+Summary: proteus_plugin_loader_plugin_connect lets an admitted plugin call a
+  loaded one.
+Description:
+  Serves one interface the consumer requires with the table the provider
+  exports, for an interface the host has no declaration of. The two images' own
+  declarations are compared by the rules for host interfaces: the consumer's
+  version constraint, then the schemas. Start fills the consumer's import, before
+  any of its code runs. An optional interface that the provider lacks, or whose
+  version the consumer does not accept, connects successfully and stays zero.
+  The connection then lasts as a bound table does. Replacing the provider
+  rewrites the import. Unloading or destroying the provider zeroes it and ends
+  the connection. Replacing the consumer connects the successor to the same
+  provider, and ends the connection if the successor does not require the
+  interface. A replacement that either side could not take is refused. Offering
+  or requiring the identifier on the host afterwards does not end a connection.
+  A consumer whose old image fails to unload after a replacement keeps in that
+  image the table it had, which nothing updates any more.
+  Connecting the same import again moves it to the new provider.
+Params:
+  loader                borrowed
+  provider              borrowed; loaded
+  consumer              borrowed; admitted, and neither started nor unloaded
+  interface_identifier  borrowed for the call; one the consumer requires, as
+    proteus_plugin_loader_plugin_interface_get reports it
+Ownership: loader and plugins stay the caller's, to destroy in either order. The
+  consumer's table points into the provider, so keep every call from a consumer
+  into the provider finished while the provider is replaced, unloaded or
+  destroyed.
+Errors:
+  NULL arguments, a foreign plugin, a provider that is not loaded or has failed,
+  a consumer that is not waiting to start, or an interface the consumer does not
+  require assert. Returns INCOMPATIBLE_INTERFACE when the host declares the
+  identifier itself; otherwise, for a required interface, MISSING_INTERFACE or
+  INCOMPATIBLE_INTERFACE when the provider does not export an accepted version;
+  and SCHEMA_MISMATCH or MISSING_SCHEMA when the schema rules fail. A refusal
+  changes nothing and runs no plugin code.
+Thread-safety: serialize operations on a loader.
+*/
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_connect(PPluginLoader *loader, PPlugin *provider, PPlugin *consumer,
+                                                                        const char *interface_identifier);
 /*
 Summary: proteus_plugin_loader_plugin_load admits, checks and loads one plugin.
 Description:
@@ -742,7 +784,8 @@ extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_load(PPluginLoad
 Summary: proteus_plugin_loader_plugin_unload unloads a plugin, keeping the handle.
 Description:
   Runs the unload callback and unloads the image.
-  Zeroes the tables bound to the plugin. Unloading twice succeeds. The handle
+  Zeroes the tables bound to the plugin and the imports of the plugins connected
+  to it, and ends its connections. Unloading twice succeeds. The handle
   is then good only for destroy, metadata_get, interface_count_get and
   interface_get. On an admitted plugin that was not started, runs nothing.
 Ownership: loader and plugin are borrowed.
@@ -762,7 +805,9 @@ Description:
   The new image must be of the same plugin.
   The successor is admitted and checked as a load is, while the old plugin runs.
   A plugin with suspend then suspends; the successor loads from a copy of its
-  state, takes over the bound tables, and the old plugin unloads. A successor
+  state, takes over the bound tables and connections, and the old plugin
+  unloads. The successor's imports are filled from the same providers, and the
+  imports of connected consumers are rewritten with its exports. A successor
   that fails to load, or has no load for a state of size above zero, leaves the
   old plugin to resume.
 Params:
@@ -770,18 +815,23 @@ Params:
   plugin  borrowed; loaded. The handle stays valid and answers for the successor.
   path    borrowed for the call; the successor, which may be where the plugin
     was loaded from
-Ownership: loader and plugin are borrowed. Tables bound to the plugin are
-  overwritten with the successor's.
+Ownership: loader and plugin are borrowed. Tables bound to the plugin, and
+  imports connected to it, are overwritten with the successor's.
 Errors:
   NULL arguments, or a foreign, unloaded or failed plugin, assert. Returns
   success once the successor is in service, even when the old plugin's unload
   fails: that is logged, and its image stays until loader destruction.
-  On PLUGIN_FAILED the old plugin could not resume: its tables are zeroed and
-  only proteus_plugin_loader_plugin_destroy is valid. Every other error leaves
+  On PLUGIN_FAILED the old plugin could not resume: its bound tables and the
+  imports connected to it are zeroed and only
+  proteus_plugin_loader_plugin_destroy is valid. Every other error leaves
   the old plugin running and its tables untouched:
     a load's own refusals
     SCHEMA_MISMATCH, MISSING_SCHEMA
                          also the successor failing the schema of a bound table
+                         or of a connection
+    MISSING_INTERFACE, INCOMPATIBLE_INTERFACE
+                         also a connection that the successor, or a consumer
+                         connected to it, could not take
     REPLACEMENT_REFUSED  another plugin identifier, suspend failed, or state
                          that the successor has no load to take
     REJECTED_VERSION     also an older version without allow_downgrade

@@ -314,11 +314,49 @@ re-check signer or hash trust, version constraints or dependency names: a key
 revoked after admission does not stop the start. To withdraw an admitted plugin,
 destroy it.
 
-Until it is started a plugin has no lifecycle. `destroy` and the functions that
+Until it is started a plugin has no lifecycle. `connect` (below), `destroy` and the functions that
 read its metadata and interfaces work, `unload` runs nothing and gives up the
 admission, and `bind` and `replace` are programmer errors. A start that fails
 leaves the handle yours to destroy; admit the file again to retry. Admitted
 plugins, like loaded ones, are destroyed before the loader.
+
+## Connecting two plugins
+
+One plugin can call another over an interface your program has no declaration
+of. Start the provider, admit the consumer, connect them, then start the
+consumer:
+
+```c
+if (host_check(proteus_plugin_loader_plugin_load(loader, &provider_path, &provider)) &&
+    host_check(proteus_plugin_loader_plugin_admit(loader, &consumer_path, &consumer))) {
+  if (host_check(proteus_plugin_loader_plugin_connect(loader, provider, consumer, "example.inventory"))) {
+    (void)host_check(proteus_plugin_loader_plugin_start(loader, consumer));
+  }
+}
+```
+
+Which identifiers to connect you read from the consumer with
+`plugin_interface_get`: connect those it requires that another plugin provides
+and that you neither offer nor require yourself. The plugins need nothing
+special. Both include the header that defines the interface; the consumer lists
+it as required and imports it, the provider lists it as provided and exports it.
+
+Proteus compares the two images' declarations, with the consumer's version
+constraint and the schema rules, before the consumer runs. A required interface
+that is not connected refuses the start with `MISSING_INTERFACE`. An optional one
+that the provider cannot serve stays zero in the consumer.
+
+A connection behaves as a bound table does. Replacing the provider rewrites the
+consumer's import, and is refused when a consumer could not take the successor.
+Unloading or destroying the provider zeroes the import, so a consumer that stays
+must check the function pointer before calling. Replacing the consumer connects
+its successor to the same provider, and is refused when that is not possible.
+The two may be destroyed in either order. The consumer calls the provider
+directly, so no such call may be in progress while the provider is replaced,
+unloaded or destroyed.
+
+A consumer must read its import table at each call. A pointer it copied out of
+the table is not updated.
 
 ## Native dependencies
 
