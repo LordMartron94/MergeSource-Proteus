@@ -609,10 +609,12 @@ The function part of a schema, which PROTEUS_SCHEMAS as 0 leaves out.
 /* ---------------------------------------------------------------------------- */
 
 /*
-Summary: whether a required interface may be absent.
+Summary: ProteusInterfacePresence, whether a required interface may be absent.
 */
-#define PROTEUS_REQUIRED 1U
-#define PROTEUS_OPTIONAL 0U
+typedef enum ProteusInterfacePresence {
+  PROTEUS_OPTIONAL = 0,
+  PROTEUS_REQUIRED = 1
+} ProteusInterfacePresence;
 
 /*
 Summary: PROTEUS_IMPORT_DEFINE and PROTEUS_EXPORT_DEFINE, a plugin's tables.
@@ -648,8 +650,10 @@ Not static: other translation units of the plugin may use them.
 /*
 Summary: the direction of one interface of a plugin.
 */
-#define PROTEUS_INTERFACE_REQUIRES 1U
-#define PROTEUS_INTERFACE_PROVIDES 2U
+typedef enum ProteusInterfaceDirection {
+  PROTEUS_INTERFACE_REQUIRES = 1,
+  PROTEUS_INTERFACE_PROVIDES = 2
+} ProteusInterfaceDirection;
 
 /*
 Summary: ProteusPluginInterfaceUse, one interface a plugin requires or provides.
@@ -657,8 +661,8 @@ Description:
   A zeroed record ends the list.
 */
 typedef struct ProteusPluginInterfaceUse {
-  uint32 direction; /* PROTEUS_INTERFACE_REQUIRES or PROTEUS_INTERFACE_PROVIDES */
-  uint32 presence;  /* PROTEUS_REQUIRED or PROTEUS_OPTIONAL; requires only */
+  uint32 direction; /* a ProteusInterfaceDirection, in a field of fixed size */
+  uint32 presence;  /* a ProteusInterfacePresence; requires only */
 
   ProteusVersionConstraint constraint; /* requires only */
 

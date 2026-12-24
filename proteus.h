@@ -328,8 +328,8 @@ Fields:
   declaration  the identifier, version and function count, without the schema
 */
 typedef struct ProteusPluginInterface {
-  uint32 direction;
-  uint32 presence;
+  ProteusInterfaceDirection direction;
+  ProteusInterfacePresence  presence;
 
   ProteusVersionConstraint    constraint;
   ProteusInterfaceDeclaration declaration;
@@ -621,7 +621,7 @@ Errors: NULL loader or declaration, an invalid declaration, constraint or
 Thread-safety: serialize operations on a loader.
 */
 extern void proteus_plugin_loader_interface_require(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration,
-                                                    const ProteusVersionConstraint *constraint, uint32 presence);
+                                                    const ProteusVersionConstraint *constraint, ProteusInterfacePresence presence);
 
 /*
 Summary: proteus_plugin_loader_plugin_bind fills a host table from a plugin.

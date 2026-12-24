@@ -197,13 +197,16 @@ static void p_dependency_overlaid_copy_write(const char *source_path, const char
   byte      *copy;
   uint_large size;
   uint_large page_offset;
+
   uint_large table_address = 0;
   uint_large table_size    = 0;
   uint_large table_offset;
   uint_large table_segment;
   uint_large spare_segment = 0; /* A program header the added segment may take. */
+
   uint_large i;
   uint_large j;
+
   Elf64_Ehdr header;
   Elf64_Phdr segment;
   Elf64_Phdr overlay;

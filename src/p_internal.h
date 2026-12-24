@@ -102,8 +102,8 @@ extern boolean p_plugin_schema_coverage_check(const PPluginSchema *schema, char 
 One interface use of a plugin, with the declaration it names.
 */
 typedef struct PPluginContractUse {
-  uint32 direction;
-  uint32 presence;
+  ProteusInterfaceDirection direction;
+  ProteusInterfacePresence  presence;
 
   ProteusVersionConstraint    constraint;
   ProteusInterfaceDeclaration declaration;

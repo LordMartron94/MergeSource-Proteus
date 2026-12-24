@@ -8,6 +8,11 @@
 #include "../proteus_plugin_api.h"
 #include "./p_internal.h"
 
+/* The words a refusal names the two sides of an interface by. */
+#define P_PLUGIN_ROLE_HOST     "host"
+#define P_PLUGIN_ROLE_CONSUMER "consumer"
+#define P_PLUGIN_ROLE_PLUGIN   "plugin"
+
 /*
 An interface the host offers, with its copy of the host's table.
 */
@@ -24,7 +29,7 @@ typedef struct PPluginRequiredInterface {
   ProteusInterfaceDeclaration declaration;
   PPluginSchema               schema; /* Owned. */
   ProteusVersionConstraint    constraint;
-  uint32                      presence;
+  ProteusInterfacePresence    presence;
 } PPluginRequiredInterface;
 
 /*
@@ -1032,7 +1037,8 @@ static PPluginRequiredInterface *p_plugin_required_find(const PPluginLoader *loa
 Summary: the plugin's use of an interface in one direction, or NULL.
 Params: out_index  optional out; the index of its table
 */
-static const PPluginContractUse *p_plugin_use_find(const PPlugin *plugin, uint32 direction, const char *identifier, uint_large *out_index) {
+static const PPluginContractUse *p_plugin_use_find(const PPlugin *plugin, ProteusInterfaceDirection direction, const char *identifier,
+                                                   uint_large *out_index) {
   uint_large i;
 
   for (i = 0; i < nexus_data_list_length_get(plugin->uses); i++) {
@@ -1119,8 +1125,8 @@ Errors: success also when an optional interface is absent or unacceptable.
 */
 static NexusError *p_plugin_loader_interface_check(const PPluginLoader *loader, const PPlugin *plugin, const char *identifier,
                                                    const PPluginContractUse *use, const ProteusInterfaceDeclaration *offered,
-                                                   const ProteusVersionConstraint *constraint, uint32 presence, const char *requirer,
-                                                   PPluginOtherSide other) {
+                                                   const ProteusVersionConstraint *constraint, ProteusInterfacePresence presence,
+                                                   const char *requirer, PPluginOtherSide other) {
   char version_string[64];
 
   if (offered != NULL && p_version_constraint_check(constraint, offered->version)) {
@@ -1154,12 +1160,12 @@ static NexusError *p_plugin_loader_export_check(const PPluginLoader *loader, con
   const PPluginContractUse *use        = p_plugin_use_find(plugin, PROTEUS_INTERFACE_PROVIDES, identifier, NULL);
   PPluginOtherSide          host;
 
-  host.name           = "host";
+  host.name           = P_PLUGIN_ROLE_HOST;
   host.schema         = table_schema;
   host.function_count = table_function_count;
 
   return p_plugin_loader_interface_check(loader, plugin, identifier, use, use != NULL ? &use->declaration : NULL, &required->constraint,
-                                         required->presence, "host", host);
+                                         required->presence, P_PLUGIN_ROLE_HOST, host);
 }
 
 /*
@@ -1170,12 +1176,12 @@ static NexusError *p_plugin_loader_connection_check(const PPluginLoader *loader,
   const PPluginContractUse *offer      = p_plugin_use_find(provider, PROTEUS_INTERFACE_PROVIDES, identifier, NULL);
   PPluginOtherSide          consumer;
 
-  consumer.name           = "consumer";
+  consumer.name           = P_PLUGIN_ROLE_CONSUMER;
   consumer.schema         = &use->schema;
   consumer.function_count = use->declaration.function_count;
 
   return p_plugin_loader_interface_check(loader, provider, identifier, offer, offer != NULL ? &offer->declaration : NULL, &use->constraint,
-                                         use->presence, "consumer", consumer);
+                                         use->presence, P_PLUGIN_ROLE_CONSUMER, consumer);
 }
 
 /*
@@ -1235,7 +1241,7 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
 
     /* Every declaration of the plugin, used by this host or not. */
     if (loader->config.pedantic_mode) {
-      error = p_plugin_schema_pedantic_check(plugin, use->declaration.identifier, &use->schema, "plugin");
+      error = p_plugin_schema_pedantic_check(plugin, use->declaration.identifier, &use->schema, P_PLUGIN_ROLE_PLUGIN);
 
       if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
         return error;
@@ -1264,11 +1270,11 @@ static NexusError *p_plugin_loader_interfaces_check(const PPluginLoader *loader,
       continue;
     }
 
-    host.name           = "host";
+    host.name           = P_PLUGIN_ROLE_HOST;
     host.schema         = provided != NULL ? &provided->schema : NULL;
     host.function_count = provided != NULL ? provided->declaration.function_count : 0U;
     error = p_plugin_loader_interface_check(loader, plugin, use->declaration.identifier, use, provided != NULL ? &provided->declaration : NULL,
-                                            &use->constraint, use->presence, "plugin", host);
+                                            &use->constraint, use->presence, P_PLUGIN_ROLE_PLUGIN, host);
 
     if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
       return error;
@@ -1414,7 +1420,7 @@ void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const Proteu
 }
 
 void proteus_plugin_loader_interface_require(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration,
-                                             const ProteusVersionConstraint *constraint, uint32 presence) {
+                                             const ProteusVersionConstraint *constraint, ProteusInterfacePresence presence) {
   PPluginRequiredInterface *required;
   PPluginRequiredInterface  added;
   PPluginSchema             schema;

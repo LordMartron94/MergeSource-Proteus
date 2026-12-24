@@ -78,8 +78,8 @@ NexusError *p_plugin_contract_read(PDynamicLibrary *library, NexusDataList **out
   for (i = 0; i < count; i++) {
     nexus_memory_bytes_copy((const byte *)data + (i * NEXUS_SIZEOF(record)), &record, NEXUS_SIZEOF(record));
     nexus_memory_object_clear(use);
-    use.direction  = record.direction;
-    use.presence   = record.presence;
+    use.direction  = (ProteusInterfaceDirection)record.direction;
+    use.presence   = (ProteusInterfacePresence)record.presence;
     use.constraint = record.constraint;
 
     if ((use.direction != PROTEUS_INTERFACE_REQUIRES && use.direction != PROTEUS_INTERFACE_PROVIDES) || use.presence > PROTEUS_REQUIRED ||
