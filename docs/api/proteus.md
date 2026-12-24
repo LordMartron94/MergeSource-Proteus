@@ -1016,9 +1016,9 @@ native load, so no plugin code runs, constructors included. The plugin's
 metadata and declared interfaces can then be read, and
 proteus_plugin_loader_plugin_start runs exactly this image later.
 The interfaces are compared here too, so offer and require all of yours
-before admitting. A required interface that the host never declared, neither
-offered nor required, is let through, and start refuses the plugin if it is
-still not connected.
+before admitting. A required interface that the host does not offer is let
+through, even when the host requires it, and start refuses the plugin if it
+is still not connected.
 Trust, version constraints and allowed dependencies are decided here: changing
 them afterwards, like removing trust from a running plugin, does not reach an
 admitted one. Destroy it to withdraw it.
@@ -1042,7 +1042,7 @@ before the loader. path is not reopened after the call.
 NULL arguments assert. Refuses with the codes of
 proteus_plugin_loader_plugin_load, without those of native loading and of the
 load callback, and without MISSING_INTERFACE for a required interface the host
-never declared.
+does not offer.
 
 **Thread-safety:** serialize operations on a loader.
 
@@ -1098,7 +1098,8 @@ proteus_plugin_loader_plugin_connect lets an admitted plugin call a
 loaded one.
 
 Serves one interface the consumer requires with the table the provider
-exports, for an interface the host has no declaration of. The two images' own
+exports, for an interface the host does not offer. The host may require it
+too, as an extension point it calls. The two images' own
 declarations are compared by the rules for host interfaces: the consumer's
 version constraint, then the schemas. Start fills the consumer's import, before
 any of its code runs. An optional interface that the provider lacks, or whose
@@ -1108,7 +1109,7 @@ rewrites the import. Unloading or destroying the provider zeroes it and ends
 the connection. Replacing the consumer connects the successor to the same
 provider, and ends the connection if the successor does not require the
 interface. A replacement that either side could not take is refused. Offering
-or requiring the identifier on the host afterwards does not end a connection.
+the identifier on the host afterwards does not end a connection.
 A consumer whose old image fails to unload after a replacement keeps in that
 image the table it had, which nothing updates any more.
 Connecting the same import again moves it to the new provider.
@@ -1132,7 +1133,7 @@ destroyed.
 
 NULL arguments, a foreign plugin, a provider that is not loaded or has failed,
 a consumer that is not waiting to start, or an interface the consumer does not
-require assert. Returns INCOMPATIBLE_INTERFACE when the host declares the
+require assert. Returns INCOMPATIBLE_INTERFACE when the host offers the
 identifier itself; otherwise, for a required interface, MISSING_INTERFACE or
 INCOMPATIBLE_INTERFACE when the provider does not export an accepted version;
 and SCHEMA_MISMATCH or MISSING_SCHEMA when the schema rules fail. A refusal
