@@ -3,11 +3,11 @@
 ## Plugin admission and loading
 
 - [0001](adr/0001-immutable-admission-image.md): Admit and load plugins from one immutable image
-- [0005](adr/0005-admission-defers-an-undeclared-interface.md): Leave an interface the host never declared for start to decide
+- [0005](adr/0005-admission-defers-an-undeclared-interface.md): Leave an interface the host does not offer for start to decide
 
 ## Plugin-to-plugin interfaces
 
-- [0005](adr/0005-admission-defers-an-undeclared-interface.md): Leave an interface the host never declared for start to decide
+- [0005](adr/0005-admission-defers-an-undeclared-interface.md): Leave an interface the host does not offer for start to decide
 
 ## Trust and confinement
 
