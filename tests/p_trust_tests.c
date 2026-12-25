@@ -40,12 +40,9 @@ static boolean p_trust_load_check(PPluginLoader *loader, const char *plugin_path
 }
 
 static void p_trust_digest_get(const char *plugin_path, byte out_digest[NEXUS_HASH_SHA256_SIZE]) {
-  NexusPath        path = nexus_filesystem_path_create(plugin_path);
-  NexusFileMapping file;
+  NexusPath path = nexus_filesystem_path_create(plugin_path);
 
-  p_test_error_check(nexus_filesystem_file_map(&path, &file));
-  p_test_error_check(nexus_hash_sha256(file.data, file.size, out_digest));
-  p_test_error_check(nexus_filesystem_file_unmap(&file));
+  p_test_error_check(nexus_filesystem_file_digest(NHA_SHA256, &path, out_digest, NEXUS_HASH_SHA256_SIZE));
 }
 
 static void p_trust_hash_add(PPluginLoader *loader, const char *plugin_path, const char *identifier) {

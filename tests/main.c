@@ -6,14 +6,6 @@
 
 #include "./p_test_support.h"
 
-static void p_test_file_hash_get(const NexusPath *path, byte out_digest[NEXUS_HASH_SHA256_SIZE]) {
-  NexusFileMapping file;
-
-  p_test_error_check(nexus_filesystem_file_map(path, &file));
-  p_test_error_check(nexus_hash_sha256(file.data, file.size, out_digest));
-  p_test_error_check(nexus_filesystem_file_unmap(&file));
-}
-
 int main(int argc, char **argv) {
   EchoRuntime *echo;
   EchoSink    *sink;
@@ -67,7 +59,7 @@ int main(int argc, char **argv) {
     byte                   seed[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U] = PROTEUS_TEST_SEED_TEXT;
     byte                   public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE];
 
-    p_test_file_hash_get(&reference_path, digest);
+    p_test_error_check(nexus_filesystem_file_digest(NHA_SHA256, &reference_path, digest, NEXUS_SIZEOF(digest)));
     p_test_error_check(proteus_dynamic_library_create(runtime, &reference_path, PROTEUS_IMAGE_SIZE_DEFAULT_MAXIMUM, FALSE, &reference));
     p_test_error_check(proteus_dynamic_library_symbol_inspect(reference, PROTEUS_PLUGIN_METADATA_SYMBOL, &data, &size));
     NEXUS_PROGRAM_PRECONDITION(size == NEXUS_SIZEOF(metadata), "reference metadata size");
