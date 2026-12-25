@@ -119,15 +119,38 @@ static void p_plugin_error_log(PPluginLoader *loader, NexusError *error) {
 
 /*
 Plugin-originated errors must not be retained across library unloading.
-Construct an independent, host-owned error instead.
+Construct an independent, host-owned error instead, which says what the plugin's
+own says, cut short where both do not fit one message.
 */
 static NexusError *p_plugin_callback_error_create(PPluginLoader *loader, PPlugin *plugin, NexusError *error, NexusErrorCode code,
                                                   const char *operation) {
+  static const char failed[] = "plugin '%s' failed during %s";
+  static const char said[]   = "plugin '%s' failed during %s: %s";
+
+  const NexusError *reported = error;
+  char              message[NEXUS_PROGRAM_ERROR_MESSAGE_MAX_SIZE];
+
   if (error != NULL) {
     p_plugin_error_log(loader, error);
   }
 
-  return NEXUS_PROGRAM_ERROR_FAILURE(code, "plugin '%s' failed during %s", plugin->metadata.plugin_identifier, operation);
+  /* A forwarding marker has no message of its own. */
+  for (;;) {
+    if (reported == NULL || reported->code != GLOBAL_NEXUS_ERROR_FORWARD) {
+      break;
+    }
+
+    reported = reported->contained_error;
+  }
+
+  if (reported == NULL || reported->message == NULL) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(code, failed, plugin->metadata.plugin_identifier, operation);
+  }
+
+  (void)nexus_strings_string_format_with_truncation(message, NEXUS_SIZEOF(message), said, plugin->metadata.plugin_identifier, operation,
+                                                    reported->message);
+
+  return NEXUS_PROGRAM_ERROR_FAILURE(code, "%s", message);
 }
 
 static NexusError *p_plugin_library_unload(PPlugin *plugin) {

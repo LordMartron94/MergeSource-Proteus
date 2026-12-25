@@ -293,9 +293,11 @@ Written by PROTEUS_PLUGIN_DEFINE.
 
 PROTEUS_PLUGIN_FAILURE, a callback's failure with a message.
 
-The host logs the message and reports a code of its own, so a plugin needs no
-error codes. NULL also counts as a failure and says nothing. It links the
-plugin against Nexus, as NEXUS_PROGRAM_ERROR_SUCCESS does.
+The host logs the message and returns an error of a code of its own, so a
+plugin needs no error codes. That error's message ends with this one, cut
+short when both do not fit a Nexus error message. NULL also counts as a
+failure and says nothing. It links the plugin against Nexus, as
+NEXUS_PROGRAM_ERROR_SUCCESS does.
 
 ```text
   return PROTEUS_PLUGIN_FAILURE("unknown state version");

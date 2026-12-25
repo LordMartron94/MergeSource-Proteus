@@ -297,6 +297,7 @@ static void p_connect_consumer_gone(ProteusRuntime *runtime) {
   p_test_error_check(p_connect_try(&host, provider, unstartable));
   error = proteus_plugin_loader_plugin_start(host.loader, unstartable);
   P_CONNECT_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE);
+  P_CONNECT_CHECK(nexus_strings_string_contains(error->message, "failed during initialization: cannot start"));
 
   p_connect_destroy(&host, started);
   p_connect_destroy(&host, waiting);
