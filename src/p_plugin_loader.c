@@ -433,6 +433,8 @@ boolean proteus_plugin_loader_trusted_signer_contains(const PPluginLoader *loade
   return nexus_data_hashmap_contains(loader->trusted_plugin_signers, key);
 }
 
+static const char p_plugin_namespace_suffix[] = ".*";
+
 /*
 Summary: TRUE when a registration of this key covers the identifier.
 Description:
@@ -462,6 +464,32 @@ static boolean p_plugin_trusted_signer_covers(const PPluginLoader *loader, const
   }
 
   return FALSE;
+}
+
+boolean proteus_plugin_loader_trusted_signer_identifier_covers(const char *registered, const char *plugin_identifier) {
+  uint_large length;
+  uint_large i;
+
+  NEXUS_PROGRAM_PRECONDITION(registered != NULL && plugin_identifier != NULL, "Invalid signer identifiers.");
+
+  if (nexus_strings_string_equals(registered, plugin_identifier)) {
+    return TRUE;
+  }
+
+  if (!nexus_strings_string_ends_with(registered, p_plugin_namespace_suffix)) {
+    return FALSE;
+  }
+
+  /* The identifier shares everything up to the dot, and goes on. */
+  length = nexus_strings_string_length_get(registered) - 1U;
+
+  for (i = 0U; i < length; i++) {
+    if (plugin_identifier[i] != registered[i]) {
+      return FALSE;
+    }
+  }
+
+  return plugin_identifier[length] != '\0';
 }
 
 void proteus_plugin_loader_trusted_signers_clear(PPluginLoader *loader) {
@@ -1390,6 +1418,12 @@ static void p_plugin_loader_bindings_clear(PPluginLoader *loader, const PPlugin 
   }
 }
 
+/* Summary: frees what an offer copied. */
+static void p_plugin_provided_release(PPluginProvidedInterface *provided) {
+  nexus_memory_deallocate(provided->table);
+  p_plugin_schema_destroy(&provided->schema);
+}
+
 void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration, const void *table) {
   PPluginProvidedInterface *provided;
   PPluginProvidedInterface  added;
@@ -1404,8 +1438,7 @@ void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const Proteu
   provided = p_plugin_provided_find(loader, declaration->identifier);
 
   if (provided != NULL) {
-    nexus_memory_deallocate(provided->table);
-    p_plugin_schema_destroy(&provided->schema);
+    p_plugin_provided_release(provided);
     provided->declaration = *declaration;
     provided->schema      = p_plugin_schema_copy(&schema);
     provided->table       = copy;
@@ -1423,26 +1456,22 @@ boolean proteus_plugin_loader_interface_withdraw(PPluginLoader *loader, const ch
   static const char withdrawn[] = "withdrew interface '%s'";
 
   PPluginProvidedInterface *provided;
-  uint_large                i;
+  uint_large                index;
 
   NEXUS_PROGRAM_PRECONDITION(loader != NULL && interface_identifier != NULL && interface_identifier[0] != '\0', "Invalid interface arguments.");
 
-  for (i = 0; i < nexus_data_list_length_get(loader->provided_interfaces); i++) {
-    provided = (PPluginProvidedInterface *)nexus_data_list_at(loader->provided_interfaces, i);
+  provided = p_plugin_provided_find(loader, interface_identifier);
 
-    if (!nexus_strings_string_equals(provided->declaration.identifier, interface_identifier)) {
-      continue;
-    }
-
-    nexus_memory_deallocate(provided->table);
-    p_plugin_schema_destroy(&provided->schema);
-    nexus_data_list_remove(loader->provided_interfaces, i, NULL);
-    echo_info(loader->runtime->log_context, withdrawn, interface_identifier);
-
-    return TRUE;
+  if (provided == NULL) {
+    return FALSE;
   }
 
-  return FALSE;
+  index = (uint_large)(provided - (PPluginProvidedInterface *)nexus_data_list_at(loader->provided_interfaces, 0U));
+  p_plugin_provided_release(provided);
+  nexus_data_list_remove(loader->provided_interfaces, index, NULL);
+  echo_info(loader->runtime->log_context, withdrawn, interface_identifier);
+
+  return TRUE;
 }
 
 void proteus_plugin_loader_interface_require(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration,
@@ -1608,8 +1637,39 @@ Params:
   predecessor          the running plugin the image is to replace, or NULL
   unoffered_deferred  as for p_plugin_loader_interfaces_check
 */
-static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const NexusPath *path, const PPlugin *predecessor, boolean unoffered_deferred,
-                                               PPlugin **out_plugin) {
+/*
+Summary: NULL digest, or one the captured image has, is success. The check comes
+  before anything interprets the image.
+*/
+static NexusError *p_plugin_image_digest_check(const PDynamicLibrary *library, const NexusPath *path, const byte *required_digest) {
+  static const char unhashed[] = "the image at '%s' could not be hashed";
+  static const char differs[]  = "the image at '%s' does not have the required SHA-256";
+
+  const void *data;
+  uint64      size;
+  byte        digest[NEXUS_HASH_SHA256_SIZE];
+  NexusError *error;
+
+  if (required_digest == NULL) {
+    return NEXUS_PROGRAM_ERROR_SUCCESS();
+  }
+
+  p_dynamic_library_mapped_data_get(library, &data, &size);
+  error = nexus_hash_sha256(data, (uint_large)size, digest);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, unhashed, path->buffer);
+  }
+
+  if (!nexus_memory_bytes_equal(digest, required_digest, NEXUS_SIZEOF(digest))) {
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_DIGEST_MISMATCH, differs, path->buffer);
+  }
+
+  return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const NexusPath *path, const byte *required_digest, const PPlugin *predecessor,
+                                               boolean unoffered_deferred, PPlugin **out_plugin) {
   NexusError *error;
 
   PDynamicLibrary *library;
@@ -1640,6 +1700,21 @@ static NexusError *p_plugin_loader_image_admit(PPluginLoader *loader, const Nexu
     p_plugin_error_log(loader, error);
 
     return NEXUS_PROGRAM_ERRORS_FORWARD(error);
+  }
+
+  error = p_plugin_image_digest_check(library, path, required_digest);
+
+  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+    NexusError *released;
+
+    p_plugin_error_log(loader, error);
+    released = proteus_dynamic_library_destroy(library);
+
+    if (released->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
+      p_plugin_error_log(loader, released);
+    }
+
+    return error;
   }
 
   plugin = (PPlugin *)nexus_memory_allocate(NEXUS_SIZEOF(*plugin));
@@ -1875,7 +1950,7 @@ static NexusError *p_plugin_loader_plugin_open(PPluginLoader *loader, const Nexu
 
   *out_plugin = NULL;
 
-  error = p_plugin_loader_image_admit(loader, path, predecessor, FALSE, &plugin);
+  error = p_plugin_loader_image_admit(loader, path, NULL, predecessor, FALSE, &plugin);
 
   if (plugin == NULL) {
     return error;
@@ -1952,14 +2027,15 @@ NexusError *proteus_plugin_loader_plugin_load(PPluginLoader *loader, const Nexus
   return NEXUS_PROGRAM_ERROR_SUCCESS();
 }
 
-NexusError *proteus_plugin_loader_plugin_admit(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin) {
+/* Summary: admits for the host, which starts the plugin later. */
+static NexusError *p_plugin_loader_admission_create(PPluginLoader *loader, const NexusPath *path, const byte *required_digest, PPlugin **out_plugin) {
   NexusError *error;
 
   NEXUS_PROGRAM_PRECONDITION(loader != NULL, "loader must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(path != NULL, "path must not be NULL");
   NEXUS_PROGRAM_PRECONDITION(out_plugin != NULL, "out_plugin must not be NULL");
 
-  error = p_plugin_loader_image_admit(loader, path, NULL, TRUE, out_plugin);
+  error = p_plugin_loader_image_admit(loader, path, required_digest, NULL, TRUE, out_plugin);
 
   if (*out_plugin == NULL) {
     return error;
@@ -1971,6 +2047,17 @@ NexusError *proteus_plugin_loader_plugin_admit(PPluginLoader *loader, const Nexu
   echo_info(loader->runtime->log_context, "admitted plugin '%s' (path='%s')", (*out_plugin)->metadata.plugin_identifier, path->buffer);
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
+}
+
+NexusError *proteus_plugin_loader_plugin_admit(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin) {
+  return p_plugin_loader_admission_create(loader, path, NULL, out_plugin);
+}
+
+NexusError *proteus_plugin_loader_plugin_admit_digest(PPluginLoader *loader, const NexusPath *path, const byte sha256[NEXUS_HASH_SHA256_SIZE],
+                                                      PPlugin **out_plugin) {
+  NEXUS_PROGRAM_PRECONDITION(sha256 != NULL, "sha256 must not be NULL");
+
+  return p_plugin_loader_admission_create(loader, path, sha256, out_plugin);
 }
 
 NexusError *proteus_plugin_loader_plugin_start(PPluginLoader *loader, PPlugin *plugin) {

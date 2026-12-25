@@ -110,7 +110,8 @@ Description:
   X(PROTEUS_LIBRARY_PLUGIN_FAILED, 0U, 17U, library, facility)                                                                                       \
   X(PROTEUS_LIBRARY_REPLACEMENT_REFUSED, 0U, 18U, library, facility)                                                                                 \
   X(PROTEUS_LIBRARY_SCHEMA_MISMATCH, 0U, 19U, library, facility)                                                                                     \
-  X(PROTEUS_LIBRARY_MISSING_SCHEMA, 0U, 20U, library, facility)
+  X(PROTEUS_LIBRARY_MISSING_SCHEMA, 0U, 20U, library, facility)                                                                                      \
+  X(PROTEUS_LIBRARY_DIGEST_MISMATCH, 0U, 21U, library, facility)
 
 NEXUS_ERROR_FACILITY_DEFINE(ProteusError, PROTEUS_ERROR_LIBRARY_IDENTIFIER, PROTEUS_ERROR_LIBRARY_SYSTEM_IDENTIFIER, PROTEUS_LIBRARY_ERROR_LIST)
 
@@ -517,6 +518,22 @@ extern boolean proteus_plugin_loader_trusted_signer_contains(const PPluginLoader
                                                              const byte           public_key[NEXUS_SIGNATURE_ED25519_PUBLIC_KEY_SIZE],
                                                              const char          *plugin_identifier);
 /*
+Summary: proteus_plugin_loader_trusted_signer_identifier_covers tells whether a
+  signer registered for one identifier or namespace speaks for an identifier.
+Description:
+  The rule a loader applies to its trusted signers, for a host that checks
+  signatures of its own under the same names. It reads no loader.
+Params:
+  registered         an identifier, or a namespace ending in ".*"
+  plugin_identifier  exact
+Returns: TRUE when the two are equal, or registered is "a.b.*" and the
+  identifier is "a.b." followed by at least one character.
+Ownership: both are borrowed for the call.
+Errors: NULL arguments assert.
+Thread-safety: safe to call concurrently.
+*/
+extern boolean proteus_plugin_loader_trusted_signer_identifier_covers(const char *registered, const char *plugin_identifier);
+/*
 Summary: proteus_plugin_loader_trusted_signers_clear revokes every signer.
 Ownership: loader is borrowed.
 Errors: NULL loader asserts.
@@ -696,6 +713,30 @@ Thread-safety: serialize operations on a loader.
 See: docs/adr/0005-admission-defers-an-undeclared-interface
 */
 extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_admit(PPluginLoader *loader, const NexusPath *path, PPlugin **out_plugin);
+/*
+Summary: proteus_plugin_loader_plugin_admit_digest admits a plugin only if the
+  image Proteus reads has this SHA-256.
+Description:
+  As proteus_plugin_loader_plugin_admit, for a host that has already decided
+  which file it means: it hashed it, or a signed list names its digest. The
+  digest is compared with the bytes Proteus itself read, which are the bytes a
+  later start runs, so a file replaced in between is refused. The digest only
+  restricts: trust, constraints and dependencies are decided as ever, also for
+  a binary with a trusted signature and on a loader that admits without
+  authentication.
+Params:
+  loader      borrowed
+  path        borrowed for the call
+  sha256      the digest of the whole file; borrowed for the call
+  out_plugin  out; NULL on failure
+Ownership: as proteus_plugin_loader_plugin_admit.
+Errors:
+  NULL arguments assert. Returns DIGEST_MISMATCH for another image, before any
+  of it is interpreted, and what proteus_plugin_loader_plugin_admit returns.
+Thread-safety: serialize operations on a loader.
+*/
+extern NEXUS_NODISCARD NexusError *proteus_plugin_loader_plugin_admit_digest(PPluginLoader *loader, const NexusPath *path,
+                                                                             const byte sha256[NEXUS_HASH_SHA256_SIZE], PPlugin **out_plugin);
 /*
 Summary: proteus_plugin_loader_plugin_start loads an admitted plugin.
 Description:

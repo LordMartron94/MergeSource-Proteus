@@ -52,7 +52,7 @@ static void p_connect_calls(ProteusRuntime *runtime) {
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
   consumer = p_test_admit(&host, P_CONNECT_CONSUMER_1_PATH);
 
-  p_test_error_check(proteus_plugin_loader_plugin_connect(host.loader, provider, consumer, "test.peer"));
+  p_test_error_check(proteus_plugin_loader_plugin_connect(host.loader, provider, consumer, P_TEST_PEER_IDENTIFIER));
   p_test_error_check(proteus_plugin_loader_plugin_start(host.loader, consumer));
   p_test_error_check(PROTEUS_BIND(host.loader, consumer, PTestProbe, &probe));
 
@@ -66,7 +66,7 @@ static void p_connect_calls(ProteusRuntime *runtime) {
 }
 
 static NexusError *p_connect_try(PTestHost *host, PPlugin *provider, PPlugin *consumer) {
-  return proteus_plugin_loader_plugin_connect(host->loader, provider, consumer, "test.peer");
+  return proteus_plugin_loader_plugin_connect(host->loader, provider, consumer, P_TEST_PEER_IDENTIFIER);
 }
 
 /*
@@ -395,8 +395,8 @@ static void p_connect_withdrawn(ProteusRuntime *runtime) {
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
   waiting  = p_test_admit(&host, P_CONNECT_PROVIDER_2_PATH);
 
-  P_CONNECT_CHECK(proteus_plugin_loader_interface_withdraw(host.loader, "test.journal"));
-  P_CONNECT_CHECK(!proteus_plugin_loader_interface_withdraw(host.loader, "test.journal"));
+  P_CONNECT_CHECK(proteus_plugin_loader_interface_withdraw(host.loader, P_TEST_JOURNAL_IDENTIFIER));
+  P_CONNECT_CHECK(!proteus_plugin_loader_interface_withdraw(host.loader, P_TEST_JOURNAL_IDENTIFIER));
 
   constructed = p_connect_constructed;
   error       = proteus_plugin_loader_plugin_load(host.loader, &path, &refused);
@@ -427,7 +427,7 @@ static void p_connect_withdrawn_served(ProteusRuntime *runtime) {
   p_connect_host_create(runtime, &host);
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
   PROTEUS_PROVIDE(host.loader, PTestPeer, &p_connect_host_peer);
-  P_CONNECT_CHECK(proteus_plugin_loader_interface_withdraw(host.loader, "test.peer"));
+  P_CONNECT_CHECK(proteus_plugin_loader_interface_withdraw(host.loader, P_TEST_PEER_IDENTIFIER));
   consumer = p_connect_start(&host, provider, P_CONNECT_CONSUMER_1_PATH, &probe);
   P_CONNECT_CHECK(probe.peer_build(probe.context) == 1);
 

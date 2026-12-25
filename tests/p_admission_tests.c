@@ -209,7 +209,7 @@ static void p_admission_declared_interfaces(ProteusRuntime *runtime) {
 
   use = proteus_plugin_loader_plugin_interface_get(host.loader, plugin, 0U);
   P_ADMISSION_CHECK(use.direction == PROTEUS_INTERFACE_REQUIRES && use.presence == PROTEUS_REQUIRED);
-  P_ADMISSION_CHECK(nexus_strings_string_equals(use.declaration.identifier, "test.journal"));
+  P_ADMISSION_CHECK(nexus_strings_string_equals(use.declaration.identifier, P_TEST_JOURNAL_IDENTIFIER));
   P_ADMISSION_CHECK(use.constraint.form == PVF_COMPATIBLE && use.constraint.minimum == PROTEUS_VERSION(1, 0, 0));
 
   use = proteus_plugin_loader_plugin_interface_get(host.loader, plugin, 1U);

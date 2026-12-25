@@ -5,8 +5,9 @@
 
 /* The interfaces the replacement host publishes. */
 
+#define P_TEST_JOURNAL_IDENTIFIER      "test.journal"
 #define P_TEST_JOURNAL_FUNCTIONS(F, I) F(I, void, note, const char *, event)
-PROTEUS_INTERFACE_DEFINE(PTestJournal, "test.journal", 1, 0, P_TEST_JOURNAL_FUNCTIONS, PROTEUS_NO_TYPES)
+PROTEUS_INTERFACE_DEFINE(PTestJournal, P_TEST_JOURNAL_IDENTIFIER, 1, 0, P_TEST_JOURNAL_FUNCTIONS, PROTEUS_NO_TYPES)
 
 /*
 A build with P_REPLACEMENT_OTHER_SCHEMA takes another type than the host does.

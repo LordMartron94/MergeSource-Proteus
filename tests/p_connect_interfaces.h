@@ -20,7 +20,8 @@ of another major version.
 #else
 #  define P_TEST_PEER_MAJOR 1
 #endif
-PROTEUS_INTERFACE_DEFINE(PTestPeer, "test.peer", P_TEST_PEER_MAJOR, 0, P_TEST_PEER_FUNCTIONS, PROTEUS_NO_TYPES)
+#define P_TEST_PEER_IDENTIFIER "test.peer"
+PROTEUS_INTERFACE_DEFINE(PTestPeer, P_TEST_PEER_IDENTIFIER, P_TEST_PEER_MAJOR, 0, P_TEST_PEER_FUNCTIONS, PROTEUS_NO_TYPES)
 
 /*
 How the host sees through a consumer to its peer. Both return -1 when the
