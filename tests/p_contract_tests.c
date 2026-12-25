@@ -433,9 +433,7 @@ static PPluginLoader *p_contract_pedantic_host_create(ProteusRuntime *runtime, c
 
   p_test_error_check(nexus_signature_ed25519_public_key_get(seed, public_key));
   proteus_plugin_loader_trusted_signer_add(loader, public_key, "proteus.test.contract");
-  proteus_plugin_loader_dependency_allow(loader, "libc.so.6");
-  proteus_plugin_loader_dependency_allow(loader, "libnexus.so");
-  proteus_plugin_loader_dependency_allow(loader, "libecho.so");
+  p_test_base_dependencies_allow(loader);
 
   PROTEUS_PROVIDE(loader, PTestLog, log);
   PROTEUS_PROVIDE(loader, PTestShapes, &shapes);
@@ -742,9 +740,7 @@ static void p_contract_fuzz_image(ProteusRuntime *runtime, const char *plugin_pa
   log.context = &host;
   loader      = p_contract_shapes_host_create(runtime, &log);
   PROTEUS_REQUIRE(loader, PTestClock, NULL, PROTEUS_REQUIRED);
-  proteus_plugin_loader_dependency_allow(loader, "libc.so.6");
-  proteus_plugin_loader_dependency_allow(loader, "libnexus.so");
-  proteus_plugin_loader_dependency_allow(loader, "libecho.so");
+  p_test_base_dependencies_allow(loader);
 
   /* Untouched, the copy passes everything up to that requirement. */
   nexus_program_errors_pool_reset();

@@ -21,15 +21,6 @@ void p_dependency_tests_mark(void) {
   p_dependency_tests_marks++;
 }
 
-/*
-Summary: allow what every Proteus plugin needs.
-*/
-static void p_dependency_base_allow(PPluginLoader *loader) {
-  proteus_plugin_loader_dependency_allow(loader, "libc.so.6");
-  proteus_plugin_loader_dependency_allow(loader, "libnexus.so");
-  proteus_plugin_loader_dependency_allow(loader, "libecho.so");
-}
-
 static void p_dependency_load_refused_check(PPluginLoader *loader, const char *plugin_path, const char *named) {
   NexusPath   path   = nexus_filesystem_path_create(plugin_path);
   PPlugin    *plugin = NULL;
@@ -50,7 +41,7 @@ static void p_dependency_load_refused_check(PPluginLoader *loader, const char *p
 static void p_dependency_unlisted_refused(ProteusRuntime *runtime) {
   PPluginLoader *loader = p_test_unauthenticated_loader_create(runtime);
 
-  p_dependency_base_allow(loader);
+  p_test_base_dependencies_allow(loader);
 
   p_dependency_load_refused_check(loader, P_DEPENDENCY_NEEDS_PATH, "libproteus_dependency_needed.so");
 
@@ -71,7 +62,7 @@ Summary: a filter library is loaded like a needed one, so it is listed too.
 static void p_dependency_auxiliary_refused(ProteusRuntime *runtime) {
   PPluginLoader *loader = p_test_unauthenticated_loader_create(runtime);
 
-  p_dependency_base_allow(loader);
+  p_test_base_dependencies_allow(loader);
   proteus_plugin_loader_dependency_allow(loader, "libproteus_dependency_needed.so");
 
   p_dependency_load_refused_check(loader, P_DEPENDENCY_AUXILIARY_PATH, "p_dependency_filtee.so");
@@ -144,7 +135,7 @@ static void p_dependency_disguised_table_refused(ProteusRuntime *runtime) {
   NexusError    *error;
 
   p_dependency_disguised_copy_write(P_DEPENDENCY_AUXILIARY_PATH, P_DEPENDENCY_DISGUISED_PATH);
-  p_dependency_base_allow(loader);
+  p_test_base_dependencies_allow(loader);
 
   error = proteus_plugin_loader_plugin_load(loader, &path, &plugin);
 
@@ -300,7 +291,7 @@ static void p_dependency_overlaid_table_refused(ProteusRuntime *runtime) {
   NexusError    *error;
 
   p_dependency_overlaid_copy_write(P_DEPENDENCY_AUXILIARY_PATH, P_DEPENDENCY_DISGUISED_PATH);
-  p_dependency_base_allow(loader);
+  p_test_base_dependencies_allow(loader);
 
   error = proteus_plugin_loader_plugin_load(loader, &path, &plugin);
 
@@ -323,7 +314,7 @@ Summary: the same fixture does load, and leaves its marks, once allowed.
 static void p_dependency_listed_admitted(ProteusRuntime *runtime) {
   PPluginLoader *loader = p_test_unauthenticated_loader_create(runtime);
 
-  p_dependency_base_allow(loader);
+  p_test_base_dependencies_allow(loader);
   proteus_plugin_loader_dependency_allow(loader, "libproteus_dependency_needed.so");
   proteus_plugin_loader_dependency_allow(loader, "libproteus_dependency_needed.so");
 

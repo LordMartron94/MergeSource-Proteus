@@ -16,6 +16,22 @@ static NEXUS_MAYBE_UNUSED void p_test_error_check(NexusError *error) {
 }
 
 /*
+Summary: allow what every test plugin links against.
+Description:
+  A sanitizer build also links each plugin against the GCC sanitizer runtimes.
+  They are allowed there only, so an ordinary build's tests still refuse them.
+*/
+static NEXUS_MAYBE_UNUSED void p_test_base_dependencies_allow(PPluginLoader *loader) {
+  proteus_plugin_loader_dependency_allow(loader, "libc.so.6");
+  proteus_plugin_loader_dependency_allow(loader, "libnexus.so");
+  proteus_plugin_loader_dependency_allow(loader, "libecho.so");
+#ifdef __SANITIZE_ADDRESS__
+  proteus_plugin_loader_dependency_allow(loader, "libasan.so.8");
+  proteus_plugin_loader_dependency_allow(loader, "libubsan.so.1");
+#endif
+}
+
+/*
 Summary: a loader that admits unsigned fixtures, for tests of other checks.
 */
 static NEXUS_MAYBE_UNUSED PPluginLoader *p_test_unauthenticated_loader_create(ProteusRuntime *runtime) {
