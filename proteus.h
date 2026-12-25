@@ -622,6 +622,18 @@ Thread-safety: serialize operations on a loader.
 extern void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration, const void *table);
 
 /*
+Summary: proteus_plugin_loader_interface_is_offered says whether the host offers
+  an interface: it was provided and not withdrawn since.
+Params:
+  loader                borrowed
+  interface_identifier  borrowed for the call
+Returns: TRUE when the host offers it. What plugins export does not count.
+Errors: NULL arguments or an empty identifier assert.
+Thread-safety: serialize operations on a loader.
+*/
+extern boolean proteus_plugin_loader_interface_is_offered(const PPluginLoader *loader, const char *interface_identifier);
+
+/*
 Summary: proteus_plugin_loader_interface_withdraw stops offering an interface.
 Description:
   Undoes interface_provide: plugins loaded, started or replaced from now on are
@@ -727,7 +739,8 @@ Description:
 Params:
   loader      borrowed
   path        borrowed for the call
-  sha256      the digest of the whole file; borrowed for the call
+  sha256      the digest of the whole file, as nexus_filesystem_file_digest
+              gives it for NHA_SHA256; borrowed for the call
   out_plugin  out; NULL on failure
 Ownership: as proteus_plugin_loader_plugin_admit.
 Errors:

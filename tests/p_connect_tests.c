@@ -396,7 +396,9 @@ static void p_connect_withdrawn(ProteusRuntime *runtime) {
   provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
   waiting  = p_test_admit(&host, P_CONNECT_PROVIDER_2_PATH);
 
+  P_CONNECT_CHECK(proteus_plugin_loader_interface_is_offered(host.loader, P_TEST_JOURNAL_IDENTIFIER));
   P_CONNECT_CHECK(proteus_plugin_loader_interface_withdraw(host.loader, P_TEST_JOURNAL_IDENTIFIER));
+  P_CONNECT_CHECK(!proteus_plugin_loader_interface_is_offered(host.loader, P_TEST_JOURNAL_IDENTIFIER));
   P_CONNECT_CHECK(!proteus_plugin_loader_interface_withdraw(host.loader, P_TEST_JOURNAL_IDENTIFIER));
 
   constructed = p_connect_constructed;

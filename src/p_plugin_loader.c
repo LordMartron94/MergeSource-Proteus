@@ -1475,6 +1475,12 @@ void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const Proteu
   echo_info(loader->runtime->log_context, "providing interface '%s'", declaration->identifier);
 }
 
+boolean proteus_plugin_loader_interface_is_offered(const PPluginLoader *loader, const char *interface_identifier) {
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL && interface_identifier != NULL && interface_identifier[0] != '\0', "Invalid interface arguments.");
+
+  return p_plugin_provided_find(loader, interface_identifier) != NULL;
+}
+
 boolean proteus_plugin_loader_interface_withdraw(PPluginLoader *loader, const char *interface_identifier) {
   static const char withdrawn[] = "withdrew interface '%s'";
 
