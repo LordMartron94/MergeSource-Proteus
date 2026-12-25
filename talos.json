@@ -1,7 +1,7 @@
 {
   "depends": {"command": ["python3", "-B", "../../../scripts/run_tests.py", "--depends", "proteus"]},
   "operations": {
-    "build": {"command": ["make", "-C", "../../..", "build"]},
+    "build": {"command": ["make", "-C", "../../..", "build"], "outputs": ["../../../build/Debug/lib"]},
     "test": {"command": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "proteus", "--all"]},
     "test-affected": {"tests": {"list": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "proteus", "--list"],
                                 "run": ["python3", "-B", "../../../scripts/run_tests.py", "--component", "proteus", "run"]}},
