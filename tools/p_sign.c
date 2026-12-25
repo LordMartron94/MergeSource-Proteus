@@ -1,6 +1,5 @@
 #include <stddef.h>
 #include <stdint.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <nexus.h>
@@ -37,57 +36,6 @@ static NexusError *p_sign_cleanup_error_merge(NexusError *primary, NexusError *s
   p_sign_error_print(secondary);
 
   return primary;
-}
-
-static NexusError *p_sign_private_key_read(const NexusPath *path, byte out_key[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE]) {
-  NexusError      *error;
-  NexusFileHandle *file = NULL;
-  struct stat      info;
-  byte             buffer[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE + 1U];
-  uint_large       bytes_read;
-  boolean          reached_eof;
-
-  error = nexus_filesystem_file_open(path, NFM_READ_BINARY, &file);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    goto cleanup;
-  }
-
-  if (fstat(nexus_filesystem_file_descriptor_get(file), &info) != 0) {
-    error = NEXUS_PROGRAM_ERROR_FROM_ERRNO("Inspecting signing key file");
-    goto cleanup;
-  }
-
-  if (!S_ISREG(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & (S_IRWXG | S_IRWXO)) != 0 ||
-      info.st_size != NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE) {
-    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNER_KEY,
-                                        "Signing key must be an owned private regular file containing exactly 32 raw seed bytes (chmod 600).");
-    goto cleanup;
-  }
-
-  error = nexus_filesystem_file_read(file, buffer, sizeof(buffer), &bytes_read, &reached_eof);
-
-  if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    goto cleanup;
-  }
-
-  if (bytes_read != NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE || !reached_eof) {
-    error = NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_INVALID_SIGNER_KEY, "Incorrect signing seed length.");
-    goto cleanup;
-  }
-
-cleanup:
-  if (file != NULL) {
-    error = p_sign_cleanup_error_merge(error, nexus_filesystem_file_close(file));
-  }
-
-  if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
-    nexus_memory_bytes_copy_untraced(buffer, out_key, NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE);
-  }
-
-  nexus_memory_bytes_clear_secure(buffer, sizeof(buffer));
-
-  return error;
 }
 
 static NexusError *p_sign_plugin(const NexusPath *path, const byte private_key[NEXUS_SIGNATURE_ED25519_PRIVATE_KEY_SIZE],
@@ -279,7 +227,7 @@ int main(int argc, char **argv) {
 
   public_only = nexus_strings_string_equals(argv[1], "--public-key");
   key_path    = nexus_filesystem_path_create(argv[2]);
-  error       = p_sign_private_key_read(&key_path, private_key);
+  error       = nexus_filesystem_bytes_read_private(&key_path, private_key, NEXUS_SIZEOF(private_key));
 
   if (error->code == GLOBAL_NEXUS_ERROR_SUCCESS) {
     error = nexus_signature_ed25519_public_key_get(private_key, public_key);
