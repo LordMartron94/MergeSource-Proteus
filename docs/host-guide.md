@@ -225,6 +225,9 @@ checks nothing.
 
 - `PROTEUS_PROVIDE` copies your table. The `context` in it is what your
   functions receive.
+- `proteus_plugin_loader_interface_withdraw` stops the offer, for later loads,
+  starts and replacements. A plugin given the table before keeps it, so unload
+  those plugins before you release what the context points at.
 - `PROTEUS_REQUIRE` with a `NULL` constraint accepts versions compatible with
   the one in your header. `PROTEUS_OPTIONAL` lets a plugin lack it.
 - `PROTEUS_BIND` fills a table you own. Proteus remembers its address, so it

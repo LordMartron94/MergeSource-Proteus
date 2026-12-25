@@ -378,6 +378,64 @@ static void p_connect_consumer_replaced(ProteusRuntime *runtime) {
   proteus_plugin_loader_destroy(host.loader);
 }
 
+/*
+A withdrawn interface is offered to no later load, start or replacement, and
+withdrawing it leaves the other offers. It can then be offered again.
+*/
+static void p_connect_withdrawn(ProteusRuntime *runtime) {
+  PTestHost   host;
+  PPlugin    *provider;
+  PPlugin    *waiting;
+  PPlugin    *refused;
+  NexusError *error;
+  NexusPath   path = nexus_filesystem_path_create(P_CONNECT_PROVIDER_2_PATH);
+  uint32      constructed;
+
+  p_connect_host_create(runtime, &host);
+  provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
+  waiting  = p_test_admit(&host, P_CONNECT_PROVIDER_2_PATH);
+
+  P_CONNECT_CHECK(proteus_plugin_loader_interface_withdraw(host.loader, "test.journal"));
+  P_CONNECT_CHECK(!proteus_plugin_loader_interface_withdraw(host.loader, "test.journal"));
+
+  constructed = p_connect_constructed;
+  error       = proteus_plugin_loader_plugin_load(host.loader, &path, &refused);
+  P_CONNECT_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_MISSING_INTERFACE);
+  P_CONNECT_CHECK(p_connect_constructed == constructed);
+  error = proteus_plugin_loader_plugin_start(host.loader, waiting);
+  P_CONNECT_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_MISSING_INTERFACE);
+  error = proteus_plugin_loader_plugin_replace(host.loader, provider, &path);
+  P_CONNECT_CHECK(error->code == GLOBAL_PROTEUS_LIBRARY_MISSING_INTERFACE);
+
+  PROTEUS_PROVIDE(host.loader, PTestJournal, &host.journal);
+  p_test_error_check(proteus_plugin_loader_plugin_replace(host.loader, provider, &path));
+
+  p_connect_destroy(&host, waiting);
+  p_connect_destroy(&host, provider);
+  proteus_plugin_loader_destroy(host.loader);
+}
+
+/*
+Once the host has withdrawn an interface it offered, a plugin can serve it.
+*/
+static void p_connect_withdrawn_served(ProteusRuntime *runtime) {
+  PTestHost  host;
+  PPlugin   *provider;
+  PPlugin   *consumer;
+  PTestProbe probe;
+
+  p_connect_host_create(runtime, &host);
+  provider = p_connect_load(&host, P_CONNECT_PROVIDER_1_PATH);
+  PROTEUS_PROVIDE(host.loader, PTestPeer, &p_connect_host_peer);
+  P_CONNECT_CHECK(proteus_plugin_loader_interface_withdraw(host.loader, "test.peer"));
+  consumer = p_connect_start(&host, provider, P_CONNECT_CONSUMER_1_PATH, &probe);
+  P_CONNECT_CHECK(probe.peer_build(probe.context) == 1);
+
+  p_connect_destroy(&host, consumer);
+  p_connect_destroy(&host, provider);
+  proteus_plugin_loader_destroy(host.loader);
+}
+
 int main(void) {
   EchoRuntime    *echo;
   ProteusRuntime *runtime;
@@ -400,6 +458,8 @@ int main(void) {
   p_connect_consumer_gone(runtime);
   p_connect_moved(runtime);
   p_connect_consumer_replaced(runtime);
+  p_connect_withdrawn(runtime);
+  p_connect_withdrawn_served(runtime);
 
   proteus_runtime_destroy(runtime);
   p_test_error_check(echo_runtime_close(echo));

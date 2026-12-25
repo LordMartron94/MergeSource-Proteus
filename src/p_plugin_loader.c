@@ -1419,6 +1419,32 @@ void proteus_plugin_loader_interface_provide(PPluginLoader *loader, const Proteu
   echo_info(loader->runtime->log_context, "providing interface '%s'", declaration->identifier);
 }
 
+boolean proteus_plugin_loader_interface_withdraw(PPluginLoader *loader, const char *interface_identifier) {
+  static const char withdrawn[] = "withdrew interface '%s'";
+
+  PPluginProvidedInterface *provided;
+  uint_large                i;
+
+  NEXUS_PROGRAM_PRECONDITION(loader != NULL && interface_identifier != NULL && interface_identifier[0] != '\0', "Invalid interface arguments.");
+
+  for (i = 0; i < nexus_data_list_length_get(loader->provided_interfaces); i++) {
+    provided = (PPluginProvidedInterface *)nexus_data_list_at(loader->provided_interfaces, i);
+
+    if (!nexus_strings_string_equals(provided->declaration.identifier, interface_identifier)) {
+      continue;
+    }
+
+    nexus_memory_deallocate(provided->table);
+    p_plugin_schema_destroy(&provided->schema);
+    nexus_data_list_remove(loader->provided_interfaces, i, NULL);
+    echo_info(loader->runtime->log_context, withdrawn, interface_identifier);
+
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
 void proteus_plugin_loader_interface_require(PPluginLoader *loader, const ProteusInterfaceDeclaration *declaration,
                                              const ProteusVersionConstraint *constraint, ProteusInterfacePresence presence) {
   PPluginRequiredInterface *required;

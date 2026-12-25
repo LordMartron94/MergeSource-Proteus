@@ -939,6 +939,31 @@ identifier again replaces the earlier offer for later loads.
 
 **Thread-safety:** serialize operations on a loader.
 
+### `proteus_plugin_loader_interface_withdraw`
+
+```c
+extern boolean proteus_plugin_loader_interface_withdraw(PPluginLoader *loader, const char *interface_identifier);
+```
+
+proteus_plugin_loader_interface_withdraw stops offering an interface.
+
+Undoes interface_provide: plugins loaded, started or replaced from now on are
+not given the interface, so one that requires it is refused unless a plugin
+is connected to serve it. A plugin given it before keeps its table. Unload
+those before what the table's context points at is released. A requirement
+the host registered stays.
+
+**Params:**
+
+- `loader` borrowed
+- `interface_identifier` borrowed for the call
+
+**Returns:** TRUE when the host offered it.
+
+**Errors:** NULL arguments or an empty identifier assert.
+
+**Thread-safety:** serialize operations on a loader.
+
 ### `proteus_plugin_loader_interface_require`
 
 ```c
