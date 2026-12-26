@@ -124,9 +124,6 @@ own says, cut short where both do not fit one message.
 */
 static NexusError *p_plugin_callback_error_create(PPluginLoader *loader, PPlugin *plugin, NexusError *error, NexusErrorCode code,
                                                   const char *operation) {
-  static const char failed[] = "plugin '%s' failed during %s";
-  static const char said[]   = "plugin '%s' failed during %s: %s";
-
   const NexusError *reported = error;
   char              message[NEXUS_PROGRAM_ERROR_MESSAGE_MAX_SIZE];
 
@@ -144,11 +141,11 @@ static NexusError *p_plugin_callback_error_create(PPluginLoader *loader, PPlugin
   }
 
   if (reported == NULL || reported->message == NULL) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(code, failed, plugin->metadata.plugin_identifier, operation);
+    return NEXUS_PROGRAM_ERROR_FAILURE(code, "plugin '%s' failed during %s", plugin->metadata.plugin_identifier, operation);
   }
 
-  (void)nexus_strings_string_format_with_truncation(message, NEXUS_SIZEOF(message), said, plugin->metadata.plugin_identifier, operation,
-                                                    reported->message);
+  (void)nexus_strings_string_format_with_truncation(message, NEXUS_SIZEOF(message), "plugin '%s' failed during %s: %s",
+                                                    plugin->metadata.plugin_identifier, operation, reported->message);
 
   return NEXUS_PROGRAM_ERROR_FAILURE(code, "%s", message);
 }
@@ -1482,8 +1479,6 @@ boolean proteus_plugin_loader_interface_is_offered(const PPluginLoader *loader, 
 }
 
 boolean proteus_plugin_loader_interface_withdraw(PPluginLoader *loader, const char *interface_identifier) {
-  static const char withdrawn[] = "withdrew interface '%s'";
-
   PPluginProvidedInterface *provided;
   uint_large                index;
 
@@ -1498,7 +1493,7 @@ boolean proteus_plugin_loader_interface_withdraw(PPluginLoader *loader, const ch
   index = (uint_large)(provided - (PPluginProvidedInterface *)nexus_data_list_at(loader->provided_interfaces, 0U));
   p_plugin_provided_release(provided);
   nexus_data_list_remove(loader->provided_interfaces, index, NULL);
-  echo_info(loader->runtime->log_context, withdrawn, interface_identifier);
+  echo_info(loader->runtime->log_context, "withdrew interface '%s'", interface_identifier);
 
   return TRUE;
 }
@@ -1671,9 +1666,6 @@ Summary: NULL digest, or one the captured image has, is success. The check comes
   before anything interprets the image.
 */
 static NexusError *p_plugin_image_digest_check(const PDynamicLibrary *library, const NexusPath *path, const byte *required_digest) {
-  static const char unhashed[] = "the image at '%s' could not be hashed";
-  static const char differs[]  = "the image at '%s' does not have the required SHA-256";
-
   const void *data;
   uint64      size;
   byte        digest[NEXUS_HASH_SHA256_SIZE];
@@ -1687,11 +1679,11 @@ static NexusError *p_plugin_image_digest_check(const PDynamicLibrary *library, c
   error = nexus_hash_sha256(data, (uint_large)size, digest);
 
   if (error->code != GLOBAL_NEXUS_ERROR_SUCCESS) {
-    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, unhashed, path->buffer);
+    return NEXUS_PROGRAM_ERRORS_WRAP(error, GLOBAL_PROTEUS_LIBRARY_LOAD_FAILURE, "the image at '%s' could not be hashed", path->buffer);
   }
 
   if (!nexus_memory_bytes_equal(digest, required_digest, NEXUS_SIZEOF(digest))) {
-    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_DIGEST_MISMATCH, differs, path->buffer);
+    return NEXUS_PROGRAM_ERROR_FAILURE(GLOBAL_PROTEUS_LIBRARY_DIGEST_MISMATCH, "the image at '%s' does not have the required SHA-256", path->buffer);
   }
 
   return NEXUS_PROGRAM_ERROR_SUCCESS();
