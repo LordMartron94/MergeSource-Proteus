@@ -163,6 +163,13 @@ target_link_libraries(proteus_dependency_auxiliary PRIVATE MergeSource::Options 
 set_target_properties(proteus_dependency_auxiliary PROPERTIES C_VISIBILITY_PRESET hidden)
 target_link_options(proteus_dependency_auxiliary PRIVATE "-Wl,--auxiliary=p_dependency_filtee.so")
 
+# The overlaid copy needs the string table to end before the last 16 bytes of its page. A sanitized build imports what
+# every inline function of the headers calls, so the unused ones are dropped.
+foreach(fixture IN ITEMS needs auxiliary)
+    target_compile_options(proteus_dependency_${fixture} PRIVATE -ffunction-sections)
+    target_link_options(proteus_dependency_${fixture} PRIVATE "-Wl,--gc-sections")
+endforeach()
+
 add_dependencies(proteus_dependency_needs proteus_sign)
 add_custom_command(TARGET proteus_dependency_needs POST_BUILD
     COMMAND "$<TARGET_FILE:proteus_sign>" "$<TARGET_FILE:proteus_dependency_needs>" "${PROTEUS_TEST_SEED}"
